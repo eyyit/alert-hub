@@ -4,21 +4,17 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Shield backdrop -->
+    <!-- Alert Hub #14B pure white geometric bell (safe zone centered in 108x108) -->
+    <!-- Top crown nub -->
     <path
-        android:fillColor="#1e293b"
-        android:strokeColor="#334155"
-        android:strokeWidth="2"
-        android:pathData="M54,22 L78,32 V52 C78,68 67,80 54,86 C41,80 30,68 30,52 V32 Z" />
-    <!-- Bell -->
+        android:fillColor="#ffffff"
+        android:pathData="M54,23.7 A3.9,3.9 0 1,0 54,31.5 A3.9,3.9 0 1,0 54,23.7 Z" />
+    <!-- Bell dome and flared rim -->
     <path
-        android:fillColor="#f8fafc"
-        android:pathData="M54,36 C46.8,36 41,41.8 41,49 V60 L37,65 V68 H71 V65 L67,60 V49 C67,41.8 61.2,36 54,36 Z" />
+        android:fillColor="#ffffff"
+        android:pathData="M54,28.8 C64.0,28.8 70.2,36.2 70.2,47.0 C70.2,55.6 72.4,61.2 77.2,65.8 C78.6,67.2 78.6,70.2 75.8,70.2 L32.2,70.2 C29.4,70.2 29.4,67.2 30.8,65.8 C35.6,61.2 37.8,55.6 37.8,47.0 C37.8,36.2 44.0,28.8 54,28.8 Z" />
+    <!-- Bottom clapper -->
     <path
-        android:fillColor="#94a3b8"
-        android:pathData="M50,70 C50,72.2 51.8,74 54,74 C56.2,74 58,72.2 58,70 Z" />
-    <!-- Active alert dot -->
-    <path
-        android:fillColor="#dc2626"
-        android:pathData="M67,38 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+        android:fillColor="#ffffff"
+        android:pathData="M47.4,73.2 A6.6,6.6 0 0,0 60.6,73.2 Z" />
 </vector>
