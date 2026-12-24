@@ -485,12 +485,25 @@ class AlertStorage:
                 if matched_hash is None:
                     self._conn.execute("ROLLBACK")
                     return None
+                clean_name = (device_name or "Android Device").strip()[:80]
                 device_id = f"dev_{secrets.token_hex(6)}"
                 device_token = secrets.token_hex(32)  # 64 hex chars
                 token_hash = hash_secret(device_token)
                 self._conn.execute(
                     "UPDATE pair_codes SET used_at=?, used_device_id=? WHERE code_hash=?",
                     (ts, device_id, matched_hash),
+                )
+                # Revoke any superseded pre-FCM pairing row for the same device name
+                # so re-pairing after enabling FCM does not leave duplicate rows.
+                self._conn.execute(
+                    """
+                    UPDATE devices
+                    SET revoked_at=?
+                    WHERE revoked_at IS NULL
+                      AND device_name=?
+                      AND (fcm_token='' OR fcm_token IS NULL)
+                    """,
+                    (ts, clean_name),
                 )
                 self._conn.execute(
                     """
@@ -499,7 +512,7 @@ class AlertStorage:
                     """,
                     (
                         device_id,
-                        (device_name or "Android Device").strip()[:80],
+                        clean_name,
                         token_hash,
                         (app_version or "").strip()[:32],
                         ts,
@@ -546,9 +559,10 @@ class AlertStorage:
         ts = int(time.time() if now is None else now)
         sets = ["last_seen_at=?"]
         params: list[Any] = [ts]
-        if fcm_token is not None:
+        clean_fcm = fcm_token.strip()[:4096] if fcm_token is not None else None
+        if clean_fcm is not None:
             sets.append("fcm_token=?")
-            params.append(fcm_token.strip()[:4096])
+            params.append(clean_fcm)
         if battery_pct is not None:
             sets.append("battery_pct=?")
             params.append(max(0, min(100, int(battery_pct))))
@@ -564,6 +578,24 @@ class AlertStorage:
                 f"UPDATE devices SET {', '.join(sets)} WHERE device_id=?",
                 params,
             )
+            if clean_fcm:
+                self._conn.execute(
+                    """
+                    UPDATE devices
+                    SET revoked_at=?
+                    WHERE revoked_at IS NULL AND device_id!=? AND fcm_token=?
+                    """,
+                    (ts, device_id, clean_fcm),
+                )
+
+    def revoke_device(self, device_id: str, now: int | None = None) -> bool:
+        ts = int(time.time() if now is None else now)
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE devices SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
+                (ts, device_id),
+            )
+            return cur.rowcount > 0
 
     def list_devices(self, *, active_only: bool = False) -> list[dict[str, Any]]:
         query = "SELECT * FROM devices"

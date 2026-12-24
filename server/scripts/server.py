@@ -913,7 +913,7 @@ def make_handler(app: AlertHubApp):
                 sync = app.storage.sync_payload(app.routing.channel_meta(), since=0, limit=1)
                 devices_safe = [
                     {k: v for k, v in d.items() if k != "fcm_token"}
-                    for d in app.storage.list_devices(active_only=False)
+                    for d in app.storage.list_devices(active_only=True)
                 ]
                 recipients = summarize_recipients_masked(app.emailer.load_recipients())
                 self._send_json(
@@ -1198,6 +1198,22 @@ def make_handler(app: AlertHubApp):
                         "server_url": app.config.public_url,
                     },
                 )
+                return
+
+            if path.startswith("/api/admin/devices/") and path.endswith("/revoke"):
+                if self._require_admin(mutating=True) is None:
+                    return
+                device_id = urllib.parse.unquote(
+                    path[len("/api/admin/devices/") : -len("/revoke")]
+                ).strip()
+                if not device_id or "/" in device_id:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid device_id."})
+                    return
+                revoked = app.storage.revoke_device(device_id)
+                if not revoked:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Device not found."})
+                    return
+                self._send_json(HTTPStatus.OK, {"ok": True, "device_id": device_id, "revoked": True})
                 return
 
             if path == "/api/admin/test-push":

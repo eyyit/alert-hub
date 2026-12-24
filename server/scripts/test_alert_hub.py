@@ -672,5 +672,32 @@ class HttpContractTests(unittest.TestCase):
             status, _, _ = self._req("GET", "/v1/open-check/foo")
             self.assertEqual(status, 403)
 
+    def test_device_dedup_and_revoke(self):
+        admin_hdrs = {"X-Forwarded-Email": "admin@example.com"}
+        admin_mut = {**admin_hdrs, "X-Requested-With": "alert-hub-ui"}
+        _, _, d1 = self._req("POST", "/api/admin/pair-code", {}, headers=admin_mut)
+        c1 = json.loads(d1)["pairing_code"]
+        st, _, p1 = self._req("POST", "/api/v1/pair", {"pairing_code": c1, "device_name": "Pixel Test"})
+        self.assertEqual(st, 200)
+        dev1 = json.loads(p1)["device_id"]
+
+        _, _, d2 = self._req("POST", "/api/admin/pair-code", {}, headers=admin_mut)
+        c2 = json.loads(d2)["pairing_code"]
+        st, _, p2 = self._req("POST", "/api/v1/pair", {"pairing_code": c2, "device_name": "Pixel Test"})
+        self.assertEqual(st, 200)
+        dev2 = json.loads(p2)["device_id"]
+        self.assertNotEqual(dev1, dev2)
+
+        st, _, state_raw = self._req("GET", "/api/admin/state", headers=admin_hdrs)
+        self.assertEqual(st, 200)
+        active_ids = [d["device_id"] for d in json.loads(state_raw)["devices"]]
+        self.assertNotIn(dev1, active_ids)
+        self.assertIn(dev2, active_ids)
+
+        st, _, _ = self._req("POST", f"/api/admin/devices/{dev2}/revoke", {}, headers=admin_mut)
+        self.assertEqual(st, 200)
+        st, _, state_raw2 = self._req("GET", "/api/admin/state", headers=admin_hdrs)
+        self.assertNotIn(dev2, [d["device_id"] for d in json.loads(state_raw2)["devices"]])
+
 if __name__ == "__main__":
     unittest.main()
