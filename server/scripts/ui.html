@@ -220,7 +220,15 @@
   .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
   .checks { display: flex; flex-wrap: wrap; gap: 8px; }
   .checks label { display: flex; align-items: center; gap: 4px; font-weight: 400; color: var(--text); }
+  .pair-code-row {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    margin: 12px 0;
+  }
   .pair-code {
+    flex: 1;
+    min-width: 0;
     font-size: 32px;
     font-weight: 800;
     letter-spacing: 3px;
@@ -230,7 +238,32 @@
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 10px;
-    margin: 12px 0;
+    margin: 0;
+  }
+  .btn-copy {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 16px;
+    background: var(--card-alt);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--title);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .btn-copy:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .btn-copy:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-copy.copied {
+    border-color: var(--green);
+    color: var(--green);
   }
   .hidden { display: none !important; }
   .table-wrap { overflow-x: auto; }
@@ -467,7 +500,16 @@
       <button onclick="closeModal('pair-modal')">Close</button>
     </div>
     <p class="muted">Single-use code valid for 10 minutes. Enter this code inside the Alert Hub Android app.</p>
-    <div id="pair-code-box" class="pair-code mono">---- ----</div>
+    <div class="pair-code-row">
+      <div id="pair-code-box" class="pair-code mono">---- ----</div>
+      <button id="pair-copy-btn" type="button" class="btn-copy" onclick="copyPairCode()" disabled aria-label="Copy pairing code">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+        <span id="pair-copy-label">Copy</span>
+      </button>
+    </div>
     <div id="pair-meta" class="muted" style="text-align:center;margin-bottom:14px;"></div>
     <div class="actions" style="justify-content:center;">
       <button class="btn-primary" onclick="generatePairCode()">Generate New Code</button>
@@ -969,15 +1011,68 @@ function closeModal(id) {
   document.getElementById(id).classList.remove("open");
 }
 
+let currentPairCode = "";
+let copyResetTimer = null;
+
+function setCopyButtonState(copied) {
+  const btn = document.getElementById("pair-copy-btn");
+  const label = document.getElementById("pair-copy-label");
+  if (!btn || !label) return;
+  if (copied) {
+    btn.classList.add("copied");
+    label.textContent = "Copied";
+  } else {
+    btn.classList.remove("copied");
+    label.textContent = "Copy";
+  }
+}
+
+async function copyPairCode() {
+  if (!currentPairCode) return;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(currentPairCode);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = currentPairCode;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      if (!ok) throw new Error("Clipboard command rejected");
+    }
+    setCopyButtonState(true);
+    if (copyResetTimer) clearTimeout(copyResetTimer);
+    copyResetTimer = setTimeout(() => setCopyButtonState(false), 2000);
+    toast("Pairing code copied.");
+  } catch (err) {
+    toast("Copy failed: " + err.message, true);
+  }
+}
+
 async function generatePairCode() {
+  const copyBtn = document.getElementById("pair-copy-btn");
+  currentPairCode = "";
+  if (copyBtn) copyBtn.disabled = true;
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+  }
+  setCopyButtonState(false);
   try {
     const data = await apiFetch("/api/admin/pair-code", {
       method: "POST",
       headers: CSRF_HEADERS,
       body: "{}"
     });
-    document.getElementById("pair-code-box").textContent = data.pairing_code;
+    currentPairCode = String(data.pairing_code || "");
+    document.getElementById("pair-code-box").textContent = currentPairCode || "---- ----";
     document.getElementById("pair-meta").textContent = `Server: ${data.server_url} | Expires: ${fmt12h(data.expires_at)}`;
+    if (copyBtn) copyBtn.disabled = !currentPairCode;
   } catch (err) {
     toast("Pair code error: " + err.message, true);
   }
