@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.idsig
+*.jks
+*.keystore
+*.p12
+
+# Local config / secrets
+routing.yaml
+recipients.yaml
+firebase.json
+firebase_client.json
+google-tasks.json
+.env

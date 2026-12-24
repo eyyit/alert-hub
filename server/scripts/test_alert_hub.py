@@ -1,0 +1,676 @@
+"""Comprehensive unit and HTTP integration tests for Home Alerts Hub."""
+
+from __future__ import annotations
+
+import http.client
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+import yaml
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from emailer import AlertEmailer, format_12h
+from fcm import FcmClient, build_fcm_message, priority_for
+from routing import RoutingEngine, diff_yaml, mask_address, parse_and_validate_yaml
+from server import AlertHubApp, Config, is_private_client_ip, make_handler
+from storage import AlertStorage
+from tasks_api import GoogleTasksClient
+
+
+class FakeSmtp:
+    sent: list[tuple[str, list[str], str]] = []
+
+    def __init__(self, host, port, timeout=15):
+        self.host = host
+        self.port = port
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def sendmail(self, sender, recipients, msg):
+        FakeSmtp.sent.append((sender, list(recipients), msg))
+        return {}
+
+
+class FakeFcm(FcmClient):
+    def __init__(self, configured=True):
+        super().__init__(creds_path="/nonexistent/firebase.json")
+        self._configured = configured
+        self.calls: list[dict] = []
+
+    def is_configured(self) -> bool:
+        return self._configured
+
+    def get_client_config(self):
+        if not self._configured:
+            return None
+        return {
+            "project_id": "demo-proj",
+            "app_id": "1:123:android:abc",
+            "api_key": "demo-key",
+            "sender_id": "123456",
+        }
+
+    def send_data(self, fcm_token: str, **payload_fields):
+        msg = build_fcm_message(fcm_token, **payload_fields)
+        self.calls.append(msg)
+        return {
+            "sent": True,
+            "status": "sent",
+            "priority": msg["message"]["android"]["priority"],
+        }
+
+
+class RoutingTests(unittest.TestCase):
+    def test_default_routing_valid_and_has_no_pii_or_em_dash(self):
+        raw = (SCRIPT_DIR / "default_routing.example.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("\u2014", raw)
+        self.assertNotIn("@gmail.com", raw)
+        self.assertNotIn("@vtext.com", raw)
+        norm, norm_yaml, errors = parse_and_validate_yaml(raw)
+        self.assertEqual(errors, [])
+        self.assertEqual(norm["mode"], "parallel_shadow")
+        self.assertEqual(len(norm["rules"]), 7)
+        self.assertIsNotNone(norm_yaml)
+
+    def test_rule_ordering_and_template_substitution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = RoutingEngine(Path(tmp) / "routing.yaml")
+            m_ev = engine.match({"source": "device_monitor", "state": "firing", "severity": "critical", "title": "Device offline"})
+            self.assertEqual(m_ev.tier, "urgent")
+            self.assertEqual(m_ev.auto_clear_poll_sec, 300)
+
+            m_sensor = engine.match({"source": "nagios", "state": "firing", "severity": "warning", "title": "Living room thermostat offline"})
+            self.assertEqual(m_sensor.channel_id, "sensors")
+            self.assertEqual(m_sensor.flap_hold_sec, 600)
+
+            m_nagios = engine.match({"source": "nagios", "state": "firing", "severity": "critical", "title": "srv-01/DISK critical"})
+            self.assertEqual(m_nagios.channel_id, "infra-alerts")
+            self.assertEqual(m_nagios.tier, "active_autoclear")
+
+            m_vuln_clean = engine.match({"source": "vuln_scan", "state": "tick", "severity": "info", "title": "[vuln_scan] all clean"})
+            self.assertEqual(m_vuln_clean.tier, "silent_tick")
+
+            m_vuln_fail = engine.match({"source": "vuln_scan", "state": "firing", "severity": "warning", "title": "[vuln_scan] 2 failed"})
+            self.assertEqual(m_vuln_fail.tier, "active_warning")
+
+            m_media_tick = engine.match({"source": "media", "state": "tick", "severity": "info", "title": "Media event"})
+            self.assertEqual(m_media_tick.tier, "silent_tick")
+
+            m_digest = engine.match({"source": "digest", "state": "firing", "severity": "info", "title": "Weekly digest"})
+            self.assertEqual(m_digest.tier, "email_todo_ping")
+
+            m_unknown = engine.match({"source": "custom_app", "state": "tick", "severity": "info", "title": "hi"})
+            self.assertEqual(m_unknown.channel_id, "custom_app")
+            self.assertEqual(m_unknown.tier, "silent_tick")
+
+    def test_validate_diff_and_atomic_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routing.yaml"
+            engine = RoutingEngine(path)
+            cfg, _ = engine.snapshot()
+            bad = json.loads(json.dumps(cfg))
+            bad["rules"][0]["pattern"] = "[unclosed"
+            _, _, _, errs = engine.validate_candidate(bad)
+            self.assertTrue(any("regex" in e.lower() for e in errs))
+
+            bad2 = json.loads(json.dumps(cfg))
+            bad2["mode"] = "bogus"
+            _, _, _, errs2 = engine.validate_candidate(bad2)
+            self.assertTrue(any("mode" in e.lower() for e in errs2))
+
+            good = json.loads(json.dumps(cfg))
+            good["mode"] = "cutover_live"
+            _, norm_yaml, diff, errs3 = engine.validate_candidate(good)
+            self.assertEqual(errs3, [])
+            self.assertIn("-mode: parallel_shadow", diff)
+            self.assertIn("+mode: cutover_live", diff)
+
+            saved, saved_yaml, _ = engine.apply_candidate(norm_yaml)
+            self.assertEqual(saved["mode"], "cutover_live")
+            self.assertEqual(engine.mode, "cutover_live")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+            self.assertIn("cutover_live", path.read_text(encoding="utf-8"))
+            self.assertEqual(diff_yaml(saved_yaml, saved_yaml), "")
+
+    def test_mask_address_and_12h_format(self):
+        self.assertEqual(mask_address("15551237600@vtext.com"), "***-7600@vtext.com")
+        self.assertEqual(mask_address("alice@example.com"), "a***@example.com")
+        formatted = format_12h(1798059600)
+        self.assertTrue(formatted.endswith("AM") or formatted.endswith("PM"))
+
+
+class FcmAndEngineTests(unittest.TestCase):
+    def _make_app(self, tmp_dir: str, *, mode: str = "parallel_shadow"):
+        routing_path = Path(tmp_dir) / "routing.yaml"
+        recipients_path = Path(tmp_dir) / "recipients.yaml"
+        recipients_path.write_text(
+            yaml.safe_dump(
+                {
+                    "recipients": {
+                        "primary_app": {"kind": "app", "address": ""},
+                        "fallback_email": {"kind": "email", "address": "e-test@example.invalid"},
+                        "secondary_sms": {"kind": "sms", "address": "15550007600@vtext.com"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        engine = RoutingEngine(routing_path)
+        if mode != "parallel_shadow":
+            cfg, _ = engine.snapshot()
+            cfg["mode"] = mode
+            engine.apply_candidate(cfg)
+
+        FakeSmtp.sent = []
+        emailer = AlertEmailer(
+            recipients_path=str(recipients_path), smtp_factory=FakeSmtp
+        )
+        fcm = FakeFcm(configured=True)
+        tasks = GoogleTasksClient(creds_path=Path(tmp_dir) / "missing-tasks.json")
+        storage = AlertStorage(Path(tmp_dir) / "alert_hub.db")
+        app = AlertHubApp(
+            Config(
+                db_path=str(Path(tmp_dir) / "alert_hub.db"),
+                routing_path=str(routing_path),
+                recipients_path=str(recipients_path),
+                require_auth_email=True,
+            ),
+            routing=engine,
+            storage=storage,
+            fcm=fcm,
+            tasks=tasks,
+            emailer=emailer,
+        )
+        code, _ = storage.create_pair_code("admin@example.invalid")
+        dev_id, token = storage.redeem_pair_code(code, "Pixel Test", "1.0.0")
+        storage.update_device_fcm(dev_id, fcm_token="fcm-tok-1", battery_pct=88, unrestricted_battery=True, power_save_mode=False)
+        return app, fcm, dev_id, token
+
+    def test_fcm_priority_and_data_only_payload(self):
+        self.assertEqual(priority_for("urgent", "notify"), "HIGH")
+        self.assertEqual(priority_for("active_autoclear", "notify"), "HIGH")
+        self.assertEqual(priority_for("active_warning", "notify"), "HIGH")
+        self.assertEqual(priority_for("silent_tick", "cancel"), "HIGH")
+        self.assertEqual(priority_for("silent_tick", "tick"), "NORMAL")
+        self.assertEqual(priority_for("email_todo_ping", "notify"), "NORMAL")
+
+        payload = build_fcm_message(
+            "tok",
+            event_id="evt_1",
+            incident_id="inc_1",
+            dedup_key="nagios:server:disk",
+            push_action="notify",
+            channel_id="infra-alerts",
+            channel_label="Infra Alerts",
+            tier="active_autoclear",
+            severity="warning",
+            state="firing",
+            title="Disk warning",
+            occurred_at=1798059600,
+        )
+        self.assertNotIn("notification", payload["message"])
+        self.assertEqual(payload["message"]["android"]["priority"], "HIGH")
+        self.assertTrue(all(isinstance(v, str) for v in payload["message"]["data"].values()))
+
+    def test_shadow_mode_suppresses_vs_cutover_live_fallback_email(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, fcm, _, _ = self._make_app(tmp, mode="parallel_shadow")
+            try:
+                now = 1_800_000_000
+                res = app.ingest_normalized(
+                    {
+                        "source": "device_monitor",
+                        "dedup_key": "device:ev:unplugged",
+                        "state": "firing",
+                        "severity": "critical",
+                        "title": "EV unplugged",
+                        "host": "garage",
+                        "check_name": "ev",
+                        "address": "",
+                        "output": "32% SOC",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now,
+                    },
+                    now=now,
+                )
+                self.assertEqual(res["disposition"], "pushed")
+                self.assertEqual(len(fcm.calls), 1)
+                self.assertEqual(FakeSmtp.sent, [])
+                # Advance past receipt timeout without ACK
+                app.process_due_timers(now=now + 60)
+                self.assertEqual(FakeSmtp.sent, [])
+                self.assertGreaterEqual(app.storage.stats_7d(now=now + 60)["shadow_suppressed"], 1)
+            finally:
+                app.storage.close()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app, fcm, _, _ = self._make_app(tmp, mode="cutover_live")
+            try:
+                now = 1_800_000_000
+                app.ingest_normalized(
+                    {
+                        "source": "nagios",
+                        "dedup_key": "nagios:server:disk",
+                        "state": "firing",
+                        "severity": "warning",
+                        "title": "Disk low",
+                        "host": "server",
+                        "check_name": "DISK",
+                        "address": "10.20.30.2",
+                        "output": "8% free",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now,
+                    },
+                    now=now,
+                )
+                self.assertEqual(FakeSmtp.sent, [])
+                app.process_due_timers(now=now + 60)
+                self.assertEqual(len(FakeSmtp.sent), 1)
+            finally:
+                app.storage.close()
+
+    def test_flap_hold_4m_recovery_suppresses_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, fcm, _, _ = self._make_app(tmp)
+            try:
+                now = 1_800_000_000
+                r1 = app.ingest_normalized(
+                    {
+                        "source": "nagios",
+                        "dedup_key": "nagios:hallway:thermostat",
+                        "state": "firing",
+                        "severity": "critical",
+                        "title": "Thermostat offline",
+                        "host": "hallway",
+                        "check_name": "PING",
+                        "address": "192.0.2.50",
+                        "output": "CRITICAL",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now,
+                    },
+                    now=now,
+                )
+                self.assertEqual(r1["disposition"], "held")
+                self.assertEqual(r1["channel_id"], "sensors")
+                self.assertEqual(len(fcm.calls), 0)
+
+                # Recover after 4 minutes (< 10 min flap_hold_sec=600)
+                r2 = app.ingest_normalized(
+                    {
+                        "source": "nagios",
+                        "dedup_key": "nagios:hallway:thermostat",
+                        "state": "resolved",
+                        "severity": "recovery",
+                        "title": "Thermostat online",
+                        "host": "hallway",
+                        "check_name": "PING",
+                        "address": "192.0.2.50",
+                        "output": "OK",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now + 240,
+                    },
+                    now=now + 240,
+                )
+                self.assertEqual(r2["disposition"], "auto_cleared")
+                self.assertEqual(len(fcm.calls), 0)
+
+                # Timer past 10m must NOT push because incident already resolved!
+                app.process_due_timers(now=now + 700)
+                self.assertEqual(len(fcm.calls), 0)
+            finally:
+                app.storage.close()
+
+    def test_snooze_expiry_resurfaces_and_recovery_cancels_quietly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, fcm, _, _ = self._make_app(tmp)
+            try:
+                now = 1_800_000_000
+                r1 = app.ingest_normalized(
+                    {
+                        "source": "nagios",
+                        "dedup_key": "nagios:server:swap",
+                        "state": "firing",
+                        "severity": "warning",
+                        "title": "SWAP warning",
+                        "host": "server",
+                        "check_name": "SWAP",
+                        "address": "10.20.30.2",
+                        "output": "42% free",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now,
+                    },
+                    now=now,
+                )
+                inc_id = r1["incident_id"]
+                self.assertEqual(len(fcm.calls), 1)
+                app.perform_phone_action(inc_id, "snooze", snooze_minutes=30, now=now + 10)
+                self.assertEqual(fcm.calls[-1]["message"]["data"]["push_action"], "cancel")
+
+                # Resurface after 30 min if still firing
+                app.process_due_timers(now=now + 10 + 1805)
+                self.assertEqual(fcm.calls[-1]["message"]["data"]["push_action"], "notify")
+                self.assertEqual(fcm.calls[-1]["message"]["android"]["priority"], "HIGH")
+
+                # Snooze again, then resolve while snoozed -> quiet cancel, no resurface
+                app.perform_phone_action(inc_id, "snooze", snooze_minutes=60, now=now + 2000)
+                calls_before_resolve = len(fcm.calls)
+                app.ingest_normalized(
+                    {
+                        "source": "nagios",
+                        "dedup_key": "nagios:server:swap",
+                        "state": "resolved",
+                        "severity": "recovery",
+                        "title": "SWAP ok",
+                        "host": "server",
+                        "check_name": "SWAP",
+                        "address": "10.20.30.2",
+                        "output": "80% free",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now + 2100,
+                    },
+                    now=now + 2100,
+                )
+                self.assertEqual(len(fcm.calls), calls_before_resolve + 1)
+                self.assertEqual(fcm.calls[-1]["message"]["data"]["push_action"], "cancel")
+                app.process_due_timers(now=now + 6000)
+                self.assertEqual(len(fcm.calls), calls_before_resolve + 1)
+            finally:
+                app.storage.close()
+
+    def test_private_ip_guard(self):
+        self.assertTrue(is_private_client_ip("127.0.0.1"))
+        self.assertTrue(is_private_client_ip("10.20.30.2"))
+        self.assertTrue(is_private_client_ip("172.18.0.5"))
+        self.assertTrue(is_private_client_ip("::1"))
+        self.assertTrue(is_private_client_ip("::ffff:10.20.30.5"))
+        self.assertFalse(is_private_client_ip("8.8.8.8"))
+        self.assertFalse(is_private_client_ip("203.0.113.10"))
+        self.assertFalse(is_private_client_ip("not-an-ip"))
+
+
+class HttpContractTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        routing_path = Path(self.tmp.name) / "routing.yaml"
+        db_path = Path(self.tmp.name) / "alert_hub.db"
+        self.fcm = FakeFcm(configured=True)
+        self.tasks = GoogleTasksClient(creds_path=Path(self.tmp.name) / "missing.json")
+        self.emailer = AlertEmailer(
+            recipients_path=str(Path(self.tmp.name) / "missing-rec.yaml"),
+            smtp_factory=FakeSmtp,
+        )
+        self.app = AlertHubApp(
+            Config(
+                listen_host="127.0.0.1",
+                listen_port=0,
+                db_path=str(db_path),
+                routing_path=str(routing_path),
+                recipients_path=str(Path(self.tmp.name) / "missing-rec.yaml"),
+                require_auth_email=True,
+                timer_interval_sec=0.2,
+            ),
+            fcm=self.fcm,
+            tasks=self.tasks,
+            emailer=self.emailer,
+        )
+        from http.server import ThreadingHTTPServer
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.app))
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self._stop)
+
+    def _stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.app.storage.close()
+
+    def _req(self, method: str, path: str, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        hdrs = dict(headers or {})
+        raw = None
+        if body is not None:
+            raw = json.dumps(body).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+        conn.request(method, path, body=raw, headers=hdrs)
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp.status, dict(resp.getheaders()), data
+
+    def test_full_end_to_end_http_contract(self):
+        # 1. Health endpoint
+        status, _, data = self._req("GET", "/api/v1/health")
+        self.assertEqual(status, 200)
+        health = json.loads(data)
+        self.assertTrue(health["ok"])
+        self.assertEqual(health["mode"], "parallel_shadow")
+        self.assertTrue(health["fcm_configured"])
+        self.assertFalse(health["tasks_api_configured"])
+
+        # 1b. Public privacy policy endpoint (no auth required for Play Console)
+        status, hdrs, priv_data = self._req("GET", "/api/v1/privacy")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", hdrs.get("Content-Type", ""))
+        priv_text = priv_data.decode("utf-8")
+        self.assertIn("Alert Hub Privacy Policy", priv_text)
+        self.assertIn("com.impostorlabs.alerthub", priv_text)
+        self.assertIn("impostor.labs@gmail.com", priv_text)
+        self.assertNotIn("Home Alerts", priv_text)
+        self.assertNotIn("\u2014", priv_text)
+
+        # 2. Root redirects to /config and /config + /status serve UI
+        status, hdrs, _ = self._req("GET", "/")
+        self.assertEqual(status, 302)
+        self.assertEqual(hdrs.get("Location"), "/config")
+        status, _, ui_bytes = self._req("GET", "/config")
+        self.assertEqual(status, 200)
+        self.assertNotIn("\u2014", ui_bytes.decode("utf-8"))
+
+        # 3. Admin auth + CSRF checks
+        status, _, _ = self._req("GET", "/api/admin/state")
+        self.assertEqual(status, 401)
+        admin_hdrs = {"X-Forwarded-Email": "admin@example.invalid"}
+        csrf_hdrs = {**admin_hdrs, "X-Requested-With": "alert-hub-ui"}
+        status, _, _ = self._req("POST", "/api/admin/pair-code", {}, headers=admin_hdrs)
+        self.assertEqual(status, 403)
+        status, _, data = self._req("POST", "/api/admin/pair-code", {}, headers=csrf_hdrs)
+        self.assertEqual(status, 200)
+        pair_code = json.loads(data)["pairing_code"]
+
+        # 4. Pair single-use + rate limit
+        status, _, data = self._req(
+            "POST",
+            "/api/v1/pair",
+            {"pairing_code": pair_code, "device_name": "Phone", "app_version": "1.0"},
+        )
+        self.assertEqual(status, 200)
+        pair_resp = json.loads(data)
+        token = pair_resp["device_token"]
+        self.assertEqual(len(token), 64)
+        self.assertEqual(pair_resp["firebase_config"]["project_id"], "demo-proj")
+
+        # Reusing same code fails
+        status, _, _ = self._req("POST", "/api/v1/pair", {"pairing_code": pair_code})
+        self.assertEqual(status, 401)
+        # Rate limit hits 429 after 5 attempts/min from same IP
+        statuses = [
+            self._req("POST", "/api/v1/pair", {"pairing_code": "BAD1-BAD2"})[0]
+            for _ in range(4)
+        ]
+        self.assertEqual(statuses[-1], 429)
+
+        # 5. Bearer auth required on /api/v1/sync and FCM update
+        auth_hdrs = {"Authorization": f"Bearer {token}"}
+        status, _, _ = self._req("GET", "/api/v1/sync")
+        self.assertEqual(status, 401)
+        status, _, _ = self._req(
+            "POST",
+            "/api/v1/devices/fcm",
+            {"fcm_token": "tok-123", "battery_pct": 84, "power_save_mode": False, "unrestricted_battery": True},
+            headers=auth_hdrs,
+        )
+        self.assertEqual(status, 200)
+
+        # 6. Producer ingest + open-check + receipt + actions
+        status, _, data = self._req(
+            "POST",
+            "/v1/events",
+            {
+                "source": "device_monitor",
+                "dedup_key": "device:ev/status",
+                "state": "firing",
+                "severity": "critical",
+                "title": "Device alert",
+                "host": "garage",
+                "output": "32% SOC",
+                "html_body": "<p>Full HTML</p>",
+            },
+        )
+        self.assertEqual(status, 202)
+        ev = json.loads(data)
+        self.assertEqual(ev["disposition"], "pushed")
+
+        # URL-encoded open-check
+        status, _, data = self._req("GET", "/v1/open-check/device%3Aev%2Fstatus")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(data)["open"])
+
+        # Receipt ACK cancels fallback timer and records latency
+        status, _, data = self._req(
+            "POST",
+            f"/api/v1/receipts/{ev['event_id']}",
+            {"battery_pct": 83, "power_save_mode": False, "unrestricted_battery": True, "client_action": "displayed"},
+            headers=auth_hdrs,
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("ack_latency_ms", json.loads(data))
+
+        # Full event context returns html_body
+        status, _, data = self._req("GET", f"/api/v1/events/{ev['event_id']}", headers=auth_hdrs)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["html_body"], "<p>Full HTML</p>")
+
+        # Actions: ack, unack, task (client_intent), silence_30m
+        for act in ("ack", "unack", "task", "silence_30m"):
+            status, _, data = self._req(
+                "POST",
+                f"/api/v1/events/{ev['incident_id']}/action",
+                {"action": act},
+                headers=auth_hdrs,
+            )
+            self.assertEqual(status, 200)
+            body = json.loads(data)
+            if act == "task":
+                self.assertEqual(body["created_via"], "client_intent")
+            if act == "unack":
+                self.assertIsNone(body["incident"]["acked_at"])
+
+        # 7. Grafana, Graylog, and Seerr normalization webhooks
+        status, _, data = self._req(
+            "POST",
+            "/v1/ingest/grafana",
+            {
+                "status": "firing",
+                "alerts": [
+                    {
+                        "fingerprint": "abc123",
+                        "status": "firing",
+                        "labels": {"alertname": "HighCPU", "severity": "warning", "instance": "server"},
+                        "annotations": {"summary": "CPU high", "description": "95% busy"},
+                    }
+                ],
+            },
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(json.loads(data)["count"], 1)
+
+        status, _, _ = self._req(
+            "POST",
+            "/v1/ingest/graylog",
+            {
+                "event_definition_id": "ed1",
+                "event_definition_title": "Log flood",
+                "event": {"group_by_fields": {"source": "server", "application_name": "plex"}, "message": "flood"},
+                "backlog": [{"timestamp": "2026-12-23T20:00:00Z", "message": f"line {i}"} for i in range(7)],
+            },
+        )
+        self.assertEqual(status, 202)
+
+        status, _, data = self._req(
+            "POST",
+            "/v1/ingest/seerr",
+            {"notification_type": "MEDIA_FAILED", "subject": "Movie failed", "message": "404"},
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(json.loads(data)["tier"], "silent_tick")
+
+        status, _, data = self._req(
+            "POST",
+            "/v1/ingest/seerr",
+            {"notification_type": "MEDIA_AVAILABLE", "subject": "Movie ready", "message": "Enjoy"},
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(json.loads(data)["disposition"], "tick_stored")
+
+        # 8. Sync includes active + ticks
+        status, _, data = self._req("GET", "/api/v1/sync?since=0&limit=50", headers=auth_hdrs)
+        self.assertEqual(status, 200)
+        sync = json.loads(data)
+        self.assertGreaterEqual(len(sync["active"]), 3)
+        self.assertGreaterEqual(len(sync["ticks"]), 1)
+
+    def test_v1_rejects_public_peer_ip(self):
+        with mock.patch("server.is_private_client_ip", return_value=False):
+            status, _, _ = self._req("POST", "/v1/events", {"source": "nagios", "title": "x"})
+            self.assertEqual(status, 403)
+            status, _, _ = self._req("GET", "/v1/open-check/foo")
+            self.assertEqual(status, 403)
+
+if __name__ == "__main__":
+    unittest.main()

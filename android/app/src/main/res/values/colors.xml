@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Option E Dark Slate Palette -->
+    <color name="bg_canvas">#0f172a</color>
+    <color name="bg_surface">#1e293b</color>
+    <color name="bg_surface_subtle">#162033</color>
+    <color name="bg_surface_elevated">#263349</color>
+    <color name="bg_code">#0b1220</color>
+    <color name="border_slate">#334155</color>
+
+    <color name="text_primary">#f8fafc</color>
+    <color name="text_secondary">#cbd5e1</color>
+    <color name="text_muted">#94a3b8</color>
+
+    <!-- Severity rails (6dp left edge) -->
+    <color name="rail_critical">#dc2626</color>
+    <color name="rail_warning">#d97706</color>
+    <color name="rail_unknown">#6366f1</color>
+    <color name="rail_recovery">#059669</color>
+    <color name="rail_tick">#0284c7</color>
+
+    <!-- Swipe and action accents -->
+    <color name="action_ack">#059669</color>
+    <color name="action_google_task">#2563eb</color>
+    <color name="action_snooze">#d97706</color>
+    <color name="action_silence">#6366f1</color>
+    <color name="action_disabled">#334155</color>
+
+    <!-- Status pills -->
+    <color name="status_ok_bg">#064e3b</color>
+    <color name="status_ok_border">#059669</color>
+    <color name="status_ok_fg">#34d399</color>
+
+    <color name="status_warn_bg">#451a03</color>
+    <color name="status_warn_border">#d97706</color>
+    <color name="status_warn_fg">#fbbf24</color>
+
+    <color name="status_err_bg">#450a0a</color>
+    <color name="status_err_border">#dc2626</color>
+    <color name="status_err_fg">#f87171</color>
+
+    <color name="status_info_bg">#0c4a6e</color>
+    <color name="status_info_fg">#38bdf8</color>
+
+    <color name="status_unknown_bg">#312e81</color>
+    <color name="status_unknown_fg">#a5b4fc</color>
+
+    <color name="chip_bg_selected">#2563eb</color>
+    <color name="chip_bg_unselected">#1e293b</color>
+    <color name="chip_stroke_selected">#3b82f6</color>
+    <color name="chip_stroke_unselected">#334155</color>
+
+    <color name="white">#ffffff</color>
+    <color name="transparent">#00000000</color>
+</resources>

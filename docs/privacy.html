@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Alert Hub Privacy Policy</title>
+  <style>
+    body { margin: 0; background: #0f172a; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 32px 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-left: 6px solid #10b981; border-radius: 12px; padding: 24px; }
+    h1 { margin: 0 0 8px 0; font-size: 24px; color: #f8fafc; }
+    h2 { margin: 22px 0 8px 0; font-size: 16px; color: #f8fafc; }
+    p, li { font-size: 14px; color: #cbd5e1; }
+    .meta { font-size: 12px; color: #94a3b8; margin-bottom: 18px; }
+    a { color: #38bdf8; }
+    code { font-family: ui-monospace, Menlo, Consolas, monospace; background: #0f172a; padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Alert Hub Privacy Policy</h1>
+      <div class="meta">Package: <code>com.impostorlabs.alerthub</code> &middot; Developer: Impostor Labs &middot; Contact: <a href="mailto:impostor.labs@gmail.com">impostor.labs@gmail.com</a></div>
+      <p>Alert Hub is a companion Android client for a private, self-hosted Alert Hub alert routing server. The app connects only to the server URL you explicitly pair with.</p>
+      <h2>Information Processed</h2>
+      <ul>
+        <li><strong>Pairing credentials:</strong> A short-lived pairing code exchanges for a device Bearer token stored only on your device and your paired self-hosted server.</li>
+        <li><strong>Push notification token:</strong> When Firebase Cloud Messaging (FCM) is configured on your server, your device FCM registration token is sent solely to your paired self-hosted server to deliver alert notifications.</li>
+        <li><strong>Delivery and health telemetry:</strong> Delivery receipt timestamps, battery percentage, and Android battery optimization status are sent solely to your paired self-hosted server to support dead-man fallback routing.</li>
+        <li><strong>Optional Google Tasks handoff:</strong> Only when you explicitly tap a task action does the app send an alert summary to your paired server or open the Google Tasks app on your device via an Android share intent.</li>
+      </ul>
+      <h2>No Ads, Analytics, or Third-Party Sharing</h2>
+      <p>Alert Hub includes no advertising SDKs, no analytics SDKs, and no tracking libraries. Impostor Labs does not sell, rent, or share user data with third parties. Alert payloads stay between your device and your self-hosted Alert Hub server (except transient push transport through Google Firebase Cloud Messaging when enabled).</p>
+      <h2>Data Retention and Deletion</h2>
+      <p>You can unpair your device and remove local tokens at any time in the app Settings screen. To revoke server-side device records or request deletion, unpair on your Alert Hub status page or email <a href="mailto:impostor.labs@gmail.com">impostor.labs@gmail.com</a>.</p>
+    </div>
+  </div>
+</body>
+</html>

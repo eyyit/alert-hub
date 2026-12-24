@@ -1,0 +1,11 @@
+Alert Hub is a self-hosted alert routing processor paired with this companion Android client for Nagios, Grafana, Graylog, and custom monitoring hooks.
+
+Key features:
+- Subject-first dark-slate alert feed with tap-to-open KPIs, check output, and 12-hour timelines.
+- Stateful deduplication that automatically clears active notifications when a recovery event arrives.
+- Dynamic per-service notification channels created at runtime from your server routing rules.
+- Configurable Gmail-style swipe gestures for Acknowledge, Snooze, Silence 30m, or Google Tasks handoff.
+- Silent tick counters for low-priority maintenance events with zero shade clutter.
+- Delivery receipts and a periodic server watchdog so unreachable server conditions surface locally.
+
+Requires a paired self-hosted Alert Hub server. Contains no ads, analytics, or third-party tracking.

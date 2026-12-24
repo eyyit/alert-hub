@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Alert Hub</string>
+    <string name="settings_title">Gestures &amp; Delivery</string>
+    <string name="cd_settings">Open settings</string>
+    <string name="cd_back">Navigate back</string>
+
+    <!-- Status pill states -->
+    <string name="status_connected_fallback">Connected · Gmail Fallback Armed</string>
+    <string name="status_connected_push">Connected · Push Active</string>
+    <string name="status_not_paired">Not Paired - Tap to Setup</string>
+    <string name="status_hub_unreachable">Hub Unreachable - Tap to Retry</string>
+
+    <!-- Section headers -->
+    <string name="section_active">ACTIVE (%1$d)</string>
+    <string name="section_snoozed">SNOOZED (%1$d)</string>
+    <string name="section_ticks">SILENT TICKS &amp; AUTO-RESOLVED</string>
+    <string name="chip_all">All (%1$d)</string>
+    <string name="empty_active">All clear. No active alerts.</string>
+    <string name="empty_unpaired">Pair with your Alert Hub server to start receiving alerts.</string>
+
+    <!-- Inline / sheet actions -->
+    <string name="action_snooze">Snooze</string>
+    <string name="action_snooze_1h">Snooze 1h</string>
+    <string name="action_unsnooze">Unsnooze</string>
+    <string name="action_task">-> Task</string>
+    <string name="action_google_task">-> Google Task</string>
+    <string name="action_ack">Ack</string>
+    <string name="action_acknowledge">Acknowledge</string>
+    <string name="action_silence_30m">Silence 30m</string>
+    <string name="action_open">Open</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_pair">Pair Device</string>
+
+    <!-- Detail sheet labels -->
+    <string name="kpi_state">STATE</string>
+    <string name="kpi_host">HOST</string>
+    <string name="kpi_duration">DURATION</string>
+    <string name="label_output">CHECK OUTPUT</string>
+    <string name="label_details">DETAILS</string>
+    <string name="label_timeline">TIMELINE</string>
+    <string name="no_output">No output text provided.</string>
+    <string name="no_deep_link">No deep link URL for this alert.</string>
+
+    <!-- Settings strings -->
+    <string name="section_gesture_preview">SWIPE GESTURE PREVIEW</string>
+    <string name="sample_card_title">NAS Pool Degraded</string>
+    <string name="sample_card_sub">Nagios · srv-01.example.com · 2:41 PM</string>
+    <string name="label_swipe_left_to_right">Swipe Left -> Right</string>
+    <string name="label_swipe_right_to_left">Swipe Right -> Left</string>
+    <string name="label_post_silent_ticks">Post silent ticks to shade</string>
+    <string name="section_resilience_power">RESILIENCE &amp; POWER</string>
+    <string name="label_battery_opt">Battery Optimization</string>
+    <string name="btn_fix_battery">Make Unrestricted</string>
+    <string name="battery_unrestricted">Unrestricted</string>
+    <string name="battery_optimized">Optimized (may delay pushes)</string>
+    <string name="label_notif_perm">Notification Permission</string>
+    <string name="btn_request_notif">Allow</string>
+    <string name="notif_allowed">Allowed</string>
+    <string name="notif_blocked">Blocked</string>
+    <string name="label_fcm_status">FCM Push Status</string>
+    <string name="label_watchdog">Dead-Man Server Check</string>
+    <string name="watchdog_cadence">Every 15 min</string>
+    <string name="btn_repair">Re-pair / Server URL</string>
+    <string name="btn_open_web_config">Open Web Routing Config</string>
+
+    <!-- Pair dialog -->
+    <string name="pair_dialog_title">Pair with Alert Hub</string>
+    <string name="pair_server_url_hint">Server URL</string>
+    <string name="pair_code_hint">Pairing Code</string>
+    <string name="pair_device_name_hint">Device Name</string>
+    <string name="pair_in_progress">Pairing...</string>
+
+    <!-- Notifications -->
+    <string name="watchdog_channel_name">Hub Watchdog</string>
+    <string name="watchdog_channel_desc">Alerts when your Alert Hub server cannot be reached</string>
+    <string name="watchdog_notif_title">Alert Hub unreachable</string>
+    <string name="watchdog_notif_body">Alert Hub unreachable (%1$s)</string>
+    <string name="chooser_google_task">Send to Google Task</string>
+</resources>

@@ -1,0 +1,125 @@
+mode: parallel_shadow
+receipt_ack_timeout_sec: 45
+fallback_email_enabled: true
+
+channels:
+  urgent:
+    label: Urgent
+    tier: urgent
+  sensors:
+    label: Sensors
+    tier: active_autoclear
+  infra-alerts:
+    label: Infra Alerts
+    tier: active_autoclear
+  infra-warnings:
+    label: Infra Warnings
+    tier: active_warning
+  routine-ticks:
+    label: Routine Ticks
+    tier: silent_tick
+  digests:
+    label: Digests
+    tier: email_todo_ping
+
+rules:
+  - id: critical-device-alerts
+    description: Example high-priority device reminders with auto-clear polling
+    enabled: true
+    sources:
+      - device_monitor
+    tier: urgent
+    channel: urgent
+    flap_hold_sec: 0
+    auto_clear_poll_sec: 300
+    recipients:
+      - primary_app
+      - fallback_email
+      - secondary_sms
+
+  - id: sensor-flap-hold
+    description: Sensors held for 10 min to suppress flapping
+    enabled: true
+    sources:
+      - nagios
+    pattern: "(?i)(sensor|thermostat|temp|humidity)"
+    tier: active_autoclear
+    channel: sensors
+    flap_hold_sec: 600
+    auto_clear_poll_sec: 0
+    recipients:
+      - primary_app
+
+  - id: infra-active-autoclear
+    description: Nagios and Grafana alerts that auto-clear on recovery
+    enabled: true
+    sources:
+      - nagios
+      - grafana
+    tier: active_autoclear
+    channel: infra-alerts
+    flap_hold_sec: 0
+    auto_clear_poll_sec: 0
+    recipients:
+      - primary_app
+
+  - id: infra-active-warning
+    description: Log, backup, and security scan warnings
+    enabled: true
+    sources:
+      - graylog
+      - backup
+      - vuln_scan
+    states:
+      - firing
+      - resolved
+    severities:
+      - warning
+      - critical
+      - unknown
+      - recovery
+    tier: active_warning
+    channel: infra-warnings
+    flap_hold_sec: 0
+    auto_clear_poll_sec: 0
+    recipients:
+      - primary_app
+
+  - id: routine-silent-ticks
+    description: Routine background events stored silently without waking devices
+    enabled: true
+    sources:
+      - media
+      - maint
+      - vuln_scan
+    tier: silent_tick
+    channel: routine-ticks
+    flap_hold_sec: 0
+    auto_clear_poll_sec: 0
+    recipients:
+      - primary_app
+
+  - id: digest-email-todo
+    description: Low-frequency digest emails with quiet to-do ping
+    enabled: true
+    sources:
+      - digest
+    tier: email_todo_ping
+    channel: digests
+    flap_hold_sec: 0
+    auto_clear_poll_sec: 0
+    recipients:
+      - primary_app
+      - fallback_email
+
+  - id: catch-all
+    description: Fallback rule for any unmatched source
+    enabled: true
+    sources:
+      - "*"
+    tier: silent_tick
+    channel: "{source}"
+    flap_hold_sec: 0
+    auto_clear_poll_sec: 0
+    recipients:
+      - primary_app

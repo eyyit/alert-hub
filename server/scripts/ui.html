@@ -1,0 +1,1048 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alert Hub</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --card-alt: #162033;
+    --border: #334155;
+    --text: #e2e8f0;
+    --title: #f8fafc;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --amber: #f59e0b;
+    --amber-bg: #422006;
+    --red: #f87171;
+    --red-bg: #450a0a;
+    --green: #34d399;
+    --green-bg: #064e3b;
+    --indigo: #a5b4fc;
+    --indigo-bg: #312e81;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  header {
+    background: #0b1222;
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { margin: 0; font-size: 17px; color: var(--title); font-weight: 700; }
+  .tabs { display: flex; gap: 6px; }
+  .tab {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 6px 14px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .tab.active { background: var(--card); color: var(--title); border-color: var(--accent); }
+  .pill {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    border: 1px solid transparent;
+    text-transform: uppercase;
+  }
+  .pill-shadow { background: var(--amber-bg); color: #fcd34d; border-color: #92400e; }
+  .pill-live { background: var(--green-bg); color: #6ee7b7; border-color: #047857; }
+  .pill-crit { background: var(--red-bg); color: #fca5a5; border-color: #991b1b; }
+  .pill-warn { background: var(--amber-bg); color: #fcd34d; border-color: #92400e; }
+  .pill-info { background: #1e293b; color: #cbd5e1; border-color: #475569; }
+  .pill-ok { background: var(--green-bg); color: #6ee7b7; border-color: #047857; }
+  .pill-ind { background: var(--indigo-bg); color: #c7d2fe; border-color: #4338ca; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, .btn {
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid #475569;
+    border-radius: 7px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  .btn-primary { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+  .btn-warn { background: var(--amber); color: #0f172a; border-color: var(--amber); }
+  .btn-sm { padding: 3px 8px; font-size: 12px; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .card-head h2 { margin: 0; font-size: 15px; color: var(--title); }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .kpi {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .kpi .lbl { font-size: 10px; font-weight: 700; color: var(--muted); letter-spacing: 0.6px; text-transform: uppercase; }
+  .kpi .val { font-size: 22px; font-weight: 700; color: var(--title); margin-top: 4px; }
+  .kpi .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
+  tr.draggable { cursor: grab; }
+  tr.drag-over { outline: 2px dashed var(--accent); }
+  tr.clickable:hover { background: var(--card-alt); cursor: pointer; }
+  .chip {
+    display: inline-block;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-size: 11px;
+    margin: 0 3px 3px 0;
+  }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+  textarea, input[type="text"], input[type="number"], select {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+  textarea { min-height: 220px; resize: vertical; }
+  .diff-box {
+    background: #0b1222;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+    overflow-x: auto;
+    white-space: pre;
+    max-height: 260px;
+  }
+  .diff-add { color: #6ee7b7; }
+  .diff-del { color: #fca5a5; }
+  .diff-hdr { color: #38bdf8; }
+  .muted { color: var(--muted); }
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: #0b1222;
+    border: 1px solid var(--accent);
+    color: var(--title);
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 13px;
+    display: none;
+    z-index: 200;
+  }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.72);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    width: 100%;
+    max-width: 680px;
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 20px;
+  }
+  .drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 480px;
+    background: var(--card);
+    border-left: 1px solid var(--border);
+    padding: 20px;
+    overflow-y: auto;
+    display: none;
+    z-index: 110;
+  }
+  .drawer.open { display: block; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px; }
+  .checks label { display: flex; align-items: center; gap: 4px; font-weight: 400; color: var(--text); }
+  .pair-code {
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    color: var(--accent);
+    text-align: center;
+    padding: 18px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin: 12px 0;
+  }
+  .hidden { display: none !important; }
+  .table-wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Alert Hub</h1>
+    <span id="mode-pill" class="pill pill-shadow">LOADING</span>
+    <span id="fcm-pill" class="pill pill-info">FCM</span>
+    <span id="tasks-pill" class="pill pill-info">TASKS</span>
+  </div>
+  <div class="tabs">
+    <button id="tab-config" class="tab" onclick="switchView('config')">Routing Config</button>
+    <button id="tab-status" class="tab" onclick="switchView('status')">Status &amp; Live Log</button>
+  </div>
+  <div class="actions">
+    <button onclick="openPairModal()">Pair Android Phone</button>
+    <button onclick="openTestPushModal()">Send Test Push</button>
+    <button onclick="loadState()">Refresh</button>
+  </div>
+</header>
+
+<main>
+  <!-- /config view -->
+  <section id="view-config" class="hidden">
+    <div class="card">
+      <div class="card-head">
+        <h2>Global Mode &amp; Fallback Policy</h2>
+        <div class="actions">
+          <button onclick="toggleYamlEditor()">Toggle Raw YAML</button>
+          <button onclick="previewDiff()">Preview Diff</button>
+          <button class="btn-primary" onclick="saveRouting()">Save &amp; Write routing.yaml</button>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="cfg-mode">Delivery Mode</label>
+          <select id="cfg-mode" onchange="syncDraftMeta()">
+            <option value="parallel_shadow">parallel_shadow (suppress Hub emails/SMS)</option>
+            <option value="cutover_live">cutover_live (active Hub emails/SMS fallback)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg-ack-timeout">Receipt ACK Timeout (seconds)</label>
+          <input id="cfg-ack-timeout" type="number" min="5" max="3600" onchange="syncDraftMeta()">
+        </div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <input id="cfg-fallback-email" type="checkbox" onchange="syncDraftMeta()">
+        Enable Option E fallback email when phone ACK times out
+      </label>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Ordered Routing Rules (first match wins)</h2>
+        <button class="btn-primary" onclick="openRuleDrawer(-1)">+ Add Rule</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>Rule ID &amp; Description</th>
+              <th>Sources / Pattern</th>
+              <th>Tier &amp; Channel</th>
+              <th>Timers</th>
+              <th>Recipients</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="rules-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="yaml-card" class="card hidden">
+      <div class="card-head">
+        <h2>Raw routing.yaml Editor</h2>
+        <button onclick="applyRawYamlToDraft()">Validate &amp; Sync</button>
+      </div>
+      <textarea id="raw-yaml" class="mono"></textarea>
+    </div>
+
+    <div id="diff-card" class="card hidden">
+      <div class="card-head">
+        <h2>Unified YAML Diff Preview</h2>
+        <span id="diff-status" class="muted"></span>
+      </div>
+      <div id="diff-output" class="diff-box mono"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Test Match Against Candidate Rules</h2>
+        <div class="actions">
+          <button onclick="runRuleTest(false)">Test Sample JSON</button>
+          <button onclick="runRuleTest(true)">Test Last 25 Events</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="test-event-json">Sample Event JSON</label>
+        <textarea id="test-event-json" class="mono" style="min-height:110px;">{"source":"nagios","state":"firing","severity":"warning","title":"Nest thermostat offline","host":"hallway-thermostat","check_name":"PING","output":"CRITICAL - Host unreachable"}</textarea>
+      </div>
+      <div id="test-results" class="table-wrap"></div>
+    </div>
+  </section>
+
+  <!-- /status view -->
+  <section id="view-status" class="hidden">
+    <div id="kpi-strip" class="kpis"></div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head"><h2>Channels &amp; Mute Controls</h2></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Channel</th><th>Tier</th><th>Active</th><th>7d Ticks</th><th>Status</th><th></th></tr>
+            </thead>
+            <tbody id="channels-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Configured Recipients (Masked)</h2></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Key</th><th>Kind</th><th>Target</th></tr></thead>
+            <tbody id="recipients-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Paired Android Devices</h2>
+        <button class="btn-primary btn-sm" onclick="openPairModal()">Pair New Device</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Status</th>
+              <th>Battery</th>
+              <th>Unrestricted</th>
+              <th>Power Save</th>
+              <th>ACK Latency</th>
+              <th>Last Seen</th>
+            </tr>
+          </thead>
+          <tbody id="devices-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Live Event &amp; Delivery Receipt Log (Latest 100)</h2>
+        <span class="muted">Click any row for full incident context</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Source</th>
+              <th>Severity</th>
+              <th>Title</th>
+              <th>Channel / Tier</th>
+              <th>Disposition</th>
+              <th>ACK</th>
+            </tr>
+          </thead>
+          <tbody id="events-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Edit Rule Drawer -->
+<div id="rule-drawer" class="drawer">
+  <div class="card-head">
+    <h2 id="drawer-title">Edit Rule</h2>
+    <button onclick="closeRuleDrawer()">Close</button>
+  </div>
+  <div class="field"><label>Rule ID (slug)</label><input id="r-id" type="text" class="mono"></div>
+  <div class="field"><label>Description</label><input id="r-desc" type="text"></div>
+  <div class="field"><label>Sources (comma-separated, * for catch-all)</label><input id="r-sources" type="text" class="mono"></div>
+  <div class="field"><label>Pattern Regex (optional)</label><input id="r-pattern" type="text" class="mono"></div>
+  <div class="field">
+    <label>States (leave unchecked for any)</label>
+    <div id="r-states" class="checks"></div>
+  </div>
+  <div class="field">
+    <label>Severities (leave unchecked for any)</label>
+    <div id="r-sevs" class="checks"></div>
+  </div>
+  <div class="grid-2">
+    <div class="field">
+      <label>Tier</label>
+      <select id="r-tier">
+        <option value="urgent">urgent</option>
+        <option value="active_autoclear">active_autoclear</option>
+        <option value="active_warning">active_warning</option>
+        <option value="silent_tick">silent_tick</option>
+        <option value="email_todo_ping">email_todo_ping</option>
+      </select>
+    </div>
+    <div class="field"><label>Channel slug or {source}</label><input id="r-channel" type="text" class="mono"></div>
+  </div>
+  <div class="grid-2">
+    <div class="field"><label>Flap Hold (sec)</label><input id="r-flap" type="number" min="0" max="86400"></div>
+    <div class="field"><label>Auto-Clear Poll (sec)</label><input id="r-poll" type="number" min="0" max="86400"></div>
+  </div>
+  <div class="field"><label>Recipients (comma-separated keys)</label><input id="r-recipients" type="text" class="mono"></div>
+  <div class="field"><label style="display:flex;align-items:center;gap:8px;"><input id="r-enabled" type="checkbox"> Enabled</label></div>
+  <div class="actions" style="justify-content:space-between;margin-top:16px;">
+    <button id="r-delete-btn" onclick="deleteEditingRule()">Delete Rule</button>
+    <button class="btn-primary" onclick="saveRuleFromDrawer()">Apply to Draft</button>
+  </div>
+</div>
+
+<!-- Pair Phone Modal -->
+<div id="pair-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="card-head">
+      <h2>Pair Android Phone</h2>
+      <button onclick="closeModal('pair-modal')">Close</button>
+    </div>
+    <p class="muted">Single-use code valid for 10 minutes. Enter this code inside the Alert Hub Android app.</p>
+    <div id="pair-code-box" class="pair-code mono">---- ----</div>
+    <div id="pair-meta" class="muted" style="text-align:center;margin-bottom:14px;"></div>
+    <div class="actions" style="justify-content:center;">
+      <button class="btn-primary" onclick="generatePairCode()">Generate New Code</button>
+    </div>
+  </div>
+</div>
+
+<!-- Test Push Modal -->
+<div id="test-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="card-head">
+      <h2>Send Test Push</h2>
+      <button onclick="closeModal('test-modal')">Close</button>
+    </div>
+    <p class="muted">Routes a synthetic test event through the real engine and FCM/receipt pipeline.</p>
+    <div class="actions">
+      <button class="btn-warn" onclick="sendTestPush('urgent')">Urgent (HIGH)</button>
+      <button class="btn-primary" onclick="sendTestPush('active_autoclear')">Auto-Clear Warning</button>
+      <button onclick="sendTestPush('cancel')">Cancel / Resolve Test</button>
+      <button onclick="sendTestPush('silent_tick')">Silent Tick (NORMAL)</button>
+    </div>
+  </div>
+</div>
+
+<!-- Event Context Modal -->
+<div id="event-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="card-head">
+      <h2 id="evt-modal-title">Event Context</h2>
+      <button onclick="closeModal('event-modal')">Close</button>
+    </div>
+    <div id="evt-modal-body"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const STATES = ["firing", "resolved", "tick"];
+const SEVS = ["critical", "warning", "unknown", "recovery", "info"];
+const CSRF_HEADERS = {
+  "Content-Type": "application/json",
+  "X-Requested-With": "alert-hub-ui"
+};
+
+let appState = null;
+let draftConfig = null;
+let editingIdx = -1;
+let dragIdx = -1;
+
+function esc(str) {
+  return String(str == null ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function fmt12h(epoch) {
+  if (!epoch) return "-";
+  const d = new Date(Number(epoch) * 1000);
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true
+  });
+}
+
+function toast(msg, isError) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.borderColor = isError ? "#f87171" : "#38bdf8";
+  el.style.display = "block";
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3500);
+}
+
+function switchView(view) {
+  const path = view === "status" ? "/status" : "/config";
+  if (location.pathname !== path) {
+    history.replaceState({}, "", path);
+  }
+  document.getElementById("view-config").classList.toggle("hidden", view !== "config");
+  document.getElementById("view-status").classList.toggle("hidden", view !== "status");
+  document.getElementById("tab-config").classList.toggle("active", view === "config");
+  document.getElementById("tab-status").classList.toggle("active", view === "status");
+}
+
+function tierPill(tier) {
+  const cls = tier === "urgent" ? "pill-crit"
+    : tier === "active_warning" ? "pill-warn"
+    : tier === "active_autoclear" ? "pill-ind"
+    : tier === "email_todo_ping" ? "pill-ok"
+    : "pill-info";
+  return `<span class="pill ${cls}">${esc(tier)}</span>`;
+}
+
+function sevPill(sev) {
+  const cls = sev === "critical" ? "pill-crit"
+    : sev === "warning" ? "pill-warn"
+    : sev === "recovery" ? "pill-ok"
+    : sev === "unknown" ? "pill-ind"
+    : "pill-info";
+  return `<span class="pill ${cls}">${esc(sev)}</span>`;
+}
+
+async function apiFetch(url, opts) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = (data.errors && data.errors.join("; ")) || data.error || `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+async function loadState() {
+  try {
+    appState = await apiFetch("/api/admin/state");
+    if (!draftConfig) {
+      draftConfig = JSON.parse(JSON.stringify(appState.routing));
+      document.getElementById("raw-yaml").value = appState.routing_yaml;
+    }
+    renderHeader();
+    renderConfig();
+    renderStatus();
+  } catch (err) {
+    toast("Load failed: " + err.message, true);
+  }
+}
+
+function renderHeader() {
+  const modePill = document.getElementById("mode-pill");
+  modePill.textContent = appState.mode === "cutover_live" ? "CUTOVER LIVE" : "PARALLEL SHADOW";
+  modePill.className = "pill " + (appState.mode === "cutover_live" ? "pill-live" : "pill-shadow");
+  const fcmPill = document.getElementById("fcm-pill");
+  fcmPill.textContent = appState.fcm_configured ? "FCM READY" : "FCM UNCONFIGURED";
+  fcmPill.className = "pill " + (appState.fcm_configured ? "pill-ok" : "pill-warn");
+  const tasksPill = document.getElementById("tasks-pill");
+  tasksPill.textContent = appState.tasks_api_configured ? "TASKS API" : "TASKS INTENT";
+  tasksPill.className = "pill " + (appState.tasks_api_configured ? "pill-ok" : "pill-info");
+}
+
+function renderConfig() {
+  document.getElementById("cfg-mode").value = draftConfig.mode || "parallel_shadow";
+  document.getElementById("cfg-ack-timeout").value = draftConfig.receipt_ack_timeout_sec || 45;
+  document.getElementById("cfg-fallback-email").checked = draftConfig.fallback_email_enabled !== false;
+
+  const tbody = document.getElementById("rules-tbody");
+  tbody.innerHTML = draftConfig.rules.map((r, i) => `
+    <tr class="draggable" draggable="true"
+        ondragstart="dragIdx=${i}"
+        ondragover="event.preventDefault();this.classList.add('drag-over')"
+        ondragleave="this.classList.remove('drag-over')"
+        ondrop="dropRule(event, ${i})">
+      <td class="mono" style="white-space:nowrap;">
+        #${i + 1}
+        <div style="margin-top:4px;display:flex;gap:3px;">
+          <button class="btn-sm" onclick="moveRule(${i}, -1)" ${i === 0 ? "disabled" : ""}>&#9650;</button>
+          <button class="btn-sm" onclick="moveRule(${i}, 1)" ${i === draftConfig.rules.length - 1 ? "disabled" : ""}>&#9660;</button>
+        </div>
+      </td>
+      <td>
+        <div class="mono" style="color:var(--title);font-weight:700;">${esc(r.id)} ${r.enabled === false ? '<span class="pill pill-info">OFF</span>' : ""}</div>
+        <div class="muted" style="font-size:12px;">${esc(r.description || "")}</div>
+      </td>
+      <td>
+        <div>${(r.sources || []).map(s => `<span class="chip mono">${esc(s)}</span>`).join("")}</div>
+        ${r.pattern ? `<div class="mono muted" style="font-size:11px;margin-top:3px;">/${esc(r.pattern)}/</div>` : ""}
+        ${r.states && r.states.length ? `<div class="muted" style="font-size:11px;">states: ${esc(r.states.join(", "))}</div>` : ""}
+        ${r.severities && r.severities.length ? `<div class="muted" style="font-size:11px;">sev: ${esc(r.severities.join(", "))}</div>` : ""}
+      </td>
+      <td>
+        ${tierPill(r.tier)}
+        <div class="mono muted" style="font-size:12px;margin-top:4px;">${esc(r.channel)}</div>
+      </td>
+      <td class="mono" style="font-size:12px;">
+        ${r.flap_hold_sec ? `hold ${r.flap_hold_sec}s<br>` : ""}
+        ${r.auto_clear_poll_sec ? `poll ${r.auto_clear_poll_sec}s` : ""}
+        ${!r.flap_hold_sec && !r.auto_clear_poll_sec ? '<span class="muted">none</span>' : ""}
+      </td>
+      <td>${(r.recipients || []).map(x => `<span class="chip mono">${esc(x)}</span>`).join("")}</td>
+      <td><button class="btn-sm" onclick="openRuleDrawer(${i})">Edit</button></td>
+    </tr>
+  `).join("");
+}
+
+function renderStatus() {
+  const s = appState.mailgun_7d_stats || {};
+  const onlineCount = (appState.devices || []).filter(d => d.online).length;
+  document.getElementById("kpi-strip").innerHTML = [
+    ["Mode", appState.mode === "cutover_live" ? "Live" : "Shadow", "7d total: " + (s.total_events || 0)],
+    ["Pushed (7d)", s.pushed || 0, "auto-cleared: " + (s.auto_cleared || 0)],
+    ["Flap Held (7d)", s.held || 0, "suppressed: " + (s.suppressed || 0)],
+    ["Shadow Suppressed", s.shadow_suppressed || 0, "emails sent: " + (s.email_sent || 0)],
+    ["Avg ACK Latency", s.avg_ack_latency_ms != null ? s.avg_ack_latency_ms + " ms" : "-", "receipt timer"],
+    ["Android Devices", onlineCount + " online", (appState.devices || []).length + " paired"]
+  ].map(([l, v, sub]) => `
+    <div class="kpi">
+      <div class="lbl">${esc(l)}</div>
+      <div class="val mono">${esc(v)}</div>
+      <div class="sub">${esc(sub)}</div>
+    </div>
+  `).join("");
+
+  const now = Math.floor(Date.now() / 1000);
+  document.getElementById("channels-tbody").innerHTML = (appState.channels || []).map(c => {
+    const isMuted = c.muted_until && c.muted_until > now;
+    return `
+      <tr>
+        <td><strong style="color:var(--title);">${esc(c.label)}</strong><div class="mono muted" style="font-size:11px;">${esc(c.id)}</div></td>
+        <td>${tierPill(c.tier)}</td>
+        <td class="mono">${esc(c.active_count)}</td>
+        <td class="mono">${esc(c.tick_count_7d)}</td>
+        <td>${isMuted ? `<span class="pill pill-warn">Muted until ${esc(fmt12h(c.muted_until))}</span>` : '<span class="pill pill-ok">Active</span>'}</td>
+        <td>
+          ${isMuted
+            ? `<button class="btn-sm" onclick="muteChannel('${esc(c.id)}', 0)">Unmute</button>`
+            : `<button class="btn-sm" onclick="muteChannel('${esc(c.id)}', 60)">Mute 1h</button>`}
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  document.getElementById("recipients-tbody").innerHTML = (appState.recipients || []).length
+    ? appState.recipients.map(r => `
+        <tr>
+          <td class="mono" style="color:var(--title);">${esc(r.key)}</td>
+          <td><span class="chip">${esc(r.kind)}</span></td>
+          <td class="mono">${esc(r.target_masked)}</td>
+        </tr>
+      `).join("")
+    : '<tr><td colspan="3" class="muted">No recipients.yaml mounted yet.</td></tr>';
+
+  document.getElementById("devices-tbody").innerHTML = (appState.devices || []).length
+    ? appState.devices.map(d => `
+        <tr>
+          <td><strong style="color:var(--title);">${esc(d.device_name)}</strong><div class="mono muted" style="font-size:11px;">${esc(d.device_id)} ${esc(d.app_version || "")}</div></td>
+          <td>${d.online ? '<span class="pill pill-ok">Online</span>' : '<span class="pill pill-info">Offline</span>'}</td>
+          <td class="mono">${d.battery_pct != null ? esc(d.battery_pct) + "%" : "-"}</td>
+          <td>${d.unrestricted_battery === true ? '<span class="pill pill-ok">Yes</span>' : d.unrestricted_battery === false ? '<span class="pill pill-warn">No</span>' : "-"}</td>
+          <td>${d.power_save_mode === true ? '<span class="pill pill-warn">On</span>' : d.power_save_mode === false ? '<span class="pill pill-ok">Off</span>' : "-"}</td>
+          <td class="mono">${d.last_ack_latency_ms != null ? esc(d.last_ack_latency_ms) + " ms" : "-"}</td>
+          <td class="mono" style="font-size:12px;">${esc(fmt12h(d.last_seen_at))}</td>
+        </tr>
+      `).join("")
+    : '<tr><td colspan="7" class="muted">No Android devices paired yet.</td></tr>';
+
+  document.getElementById("events-tbody").innerHTML = (appState.recent_events || []).length
+    ? appState.recent_events.map(e => `
+        <tr class="clickable" onclick="openEventModal('${esc(e.event_id)}')">
+          <td class="mono" style="font-size:12px;white-space:nowrap;">${esc(fmt12h(e.received_at))}</td>
+          <td class="mono">${esc(e.source)}</td>
+          <td>${sevPill(e.severity)}</td>
+          <td><strong style="color:var(--title);">${esc(e.title)}</strong><div class="muted" style="font-size:11px;">${esc(e.host || "")}</div></td>
+          <td><span class="mono" style="font-size:12px;">${esc(e.channel_id)}</span><br>${tierPill(e.tier)}</td>
+          <td class="mono" style="font-size:12px;">${esc(e.disposition)}</td>
+          <td class="mono" style="font-size:12px;">${e.ack_latency_ms != null ? esc(e.ack_latency_ms) + " ms" : `${e.receipt_acks}/${e.receipt_total}`}</td>
+        </tr>
+      `).join("")
+    : '<tr><td colspan="7" class="muted">No events ingested yet.</td></tr>';
+}
+
+function syncDraftMeta() {
+  draftConfig.mode = document.getElementById("cfg-mode").value;
+  draftConfig.receipt_ack_timeout_sec = Number(document.getElementById("cfg-ack-timeout").value || 45);
+  draftConfig.fallback_email_enabled = document.getElementById("cfg-fallback-email").checked;
+}
+
+function moveRule(idx, delta) {
+  const target = idx + delta;
+  if (target < 0 || target >= draftConfig.rules.length) return;
+  const item = draftConfig.rules.splice(idx, 1)[0];
+  draftConfig.rules.splice(target, 0, item);
+  renderConfig();
+}
+
+function dropRule(ev, targetIdx) {
+  ev.preventDefault();
+  ev.currentTarget.classList.remove("drag-over");
+  if (dragIdx < 0 || dragIdx === targetIdx) return;
+  const item = draftConfig.rules.splice(dragIdx, 1)[0];
+  draftConfig.rules.splice(targetIdx, 0, item);
+  dragIdx = -1;
+  renderConfig();
+}
+
+function renderCheckboxes(id, options, selected) {
+  const set = new Set(selected || []);
+  document.getElementById(id).innerHTML = options.map(opt => `
+    <label><input type="checkbox" value="${esc(opt)}" ${set.has(opt) ? "checked" : ""}> ${esc(opt)}</label>
+  `).join("");
+}
+
+function openRuleDrawer(idx) {
+  editingIdx = idx;
+  const r = idx >= 0 ? draftConfig.rules[idx] : {
+    id: "custom-rule",
+    description: "",
+    enabled: true,
+    sources: ["nagios"],
+    pattern: "",
+    states: [],
+    severities: [],
+    tier: "active_warning",
+    channel: "infra-warnings",
+    flap_hold_sec: 0,
+    auto_clear_poll_sec: 0,
+    recipients: ["primary_app"]
+  };
+  document.getElementById("drawer-title").textContent = idx >= 0 ? "Edit Rule: " + r.id : "Add New Rule";
+  document.getElementById("r-id").value = r.id || "";
+  document.getElementById("r-desc").value = r.description || "";
+  document.getElementById("r-sources").value = (r.sources || []).join(", ");
+  document.getElementById("r-pattern").value = r.pattern || "";
+  document.getElementById("r-tier").value = r.tier || "active_warning";
+  document.getElementById("r-channel").value = r.channel || "{source}";
+  document.getElementById("r-flap").value = r.flap_hold_sec || 0;
+  document.getElementById("r-poll").value = r.auto_clear_poll_sec || 0;
+  document.getElementById("r-recipients").value = (r.recipients || []).join(", ");
+  document.getElementById("r-enabled").checked = r.enabled !== false;
+  document.getElementById("r-delete-btn").style.display = idx >= 0 ? "inline-block" : "none";
+  renderCheckboxes("r-states", STATES, r.states || []);
+  renderCheckboxes("r-sevs", SEVS, r.severities || []);
+  document.getElementById("rule-drawer").classList.add("open");
+}
+
+function closeRuleDrawer() {
+  document.getElementById("rule-drawer").classList.remove("open");
+}
+
+function saveRuleFromDrawer() {
+  const checkedVals = id => Array.from(document.querySelectorAll(`#${id} input:checked`)).map(x => x.value);
+  const splitList = id => document.getElementById(id).value.split(",").map(x => x.trim()).filter(Boolean);
+  const rule = {
+    id: document.getElementById("r-id").value.trim().toLowerCase(),
+    description: document.getElementById("r-desc").value.trim(),
+    enabled: document.getElementById("r-enabled").checked,
+    sources: splitList("r-sources"),
+    tier: document.getElementById("r-tier").value,
+    channel: document.getElementById("r-channel").value.trim(),
+    flap_hold_sec: Number(document.getElementById("r-flap").value || 0),
+    auto_clear_poll_sec: Number(document.getElementById("r-poll").value || 0),
+    recipients: splitList("r-recipients")
+  };
+  const pat = document.getElementById("r-pattern").value.trim();
+  if (pat) rule.pattern = pat;
+  const st = checkedVals("r-states");
+  if (st.length) rule.states = st;
+  const sv = checkedVals("r-sevs");
+  if (sv.length) rule.severities = sv;
+
+  if (editingIdx >= 0) {
+    draftConfig.rules[editingIdx] = rule;
+  } else {
+    draftConfig.rules.splice(Math.max(0, draftConfig.rules.length - 1), 0, rule);
+  }
+  closeRuleDrawer();
+  renderConfig();
+  toast("Updated rule draft (click Preview Diff or Save to persist).");
+}
+
+function deleteEditingRule() {
+  if (editingIdx >= 0) {
+    draftConfig.rules.splice(editingIdx, 1);
+    closeRuleDrawer();
+    renderConfig();
+    toast("Removed rule from draft.");
+  }
+}
+
+function toggleYamlEditor() {
+  document.getElementById("yaml-card").classList.toggle("hidden");
+}
+
+function renderDiff(diffText) {
+  const card = document.getElementById("diff-card");
+  card.classList.remove("hidden");
+  const status = document.getElementById("diff-status");
+  const box = document.getElementById("diff-output");
+  if (!diffText) {
+    status.textContent = "No changes vs saved routing.yaml";
+    box.textContent = "(identical)";
+    return;
+  }
+  status.textContent = "Pending diff";
+  box.innerHTML = diffText.split("\n").map(line => {
+    if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${esc(line)}</span>`;
+    if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${esc(line)}</span>`;
+    if (line.startsWith("@@") || line.startsWith("---") || line.startsWith("+++")) return `<span class="diff-hdr">${esc(line)}</span>`;
+    return esc(line);
+  }).join("\n");
+}
+
+async function applyRawYamlToDraft() {
+  try {
+    const raw = document.getElementById("raw-yaml").value;
+    const data = await apiFetch("/api/admin/routing/validate", {
+      method: "POST",
+      headers: CSRF_HEADERS,
+      body: JSON.stringify({ yaml: raw })
+    });
+    draftConfig = data.routing;
+    document.getElementById("raw-yaml").value = data.normalized_yaml;
+    renderConfig();
+    renderDiff(data.diff);
+    toast("YAML validated.");
+  } catch (err) {
+    toast("Validation failed: " + err.message, true);
+  }
+}
+
+async function previewDiff() {
+  try {
+    syncDraftMeta();
+    const yamlVisible = !document.getElementById("yaml-card").classList.contains("hidden");
+    const payload = yamlVisible ? { yaml: document.getElementById("raw-yaml").value } : draftConfig;
+    const data = await apiFetch("/api/admin/routing/validate", {
+      method: "POST",
+      headers: CSRF_HEADERS,
+      body: JSON.stringify(payload)
+    });
+    draftConfig = data.routing;
+    document.getElementById("raw-yaml").value = data.normalized_yaml;
+    renderConfig();
+    renderDiff(data.diff);
+    toast("Validation passed.");
+  } catch (err) {
+    toast("Validation error: " + err.message, true);
+  }
+}
+
+async function saveRouting() {
+  try {
+    syncDraftMeta();
+    const yamlVisible = !document.getElementById("yaml-card").classList.contains("hidden");
+    const payload = yamlVisible ? { yaml: document.getElementById("raw-yaml").value } : draftConfig;
+    const data = await apiFetch("/api/admin/routing", {
+      method: "PUT",
+      headers: CSRF_HEADERS,
+      body: JSON.stringify(payload)
+    });
+    draftConfig = data.routing;
+    document.getElementById("raw-yaml").value = data.routing_yaml;
+    renderDiff(data.diff);
+    await loadState();
+    toast("Saved routing.yaml and hot-reloaded.");
+  } catch (err) {
+    toast("Save failed: " + err.message, true);
+  }
+}
+
+async function runRuleTest(useRecent) {
+  try {
+    syncDraftMeta();
+    const payload = { routing: draftConfig };
+    if (!useRecent) {
+      payload.event = JSON.parse(document.getElementById("test-event-json").value);
+    }
+    const data = await apiFetch("/api/admin/routing/test", {
+      method: "POST",
+      headers: CSRF_HEADERS,
+      body: JSON.stringify(payload)
+    });
+    const el = document.getElementById("test-results");
+    if (!data.matches.length) {
+      el.innerHTML = '<div class="muted">No events matched.</div>';
+      return;
+    }
+    el.innerHTML = `<table><thead><tr><th>Title</th><th>Source</th><th>Matched Rule</th><th>Tier</th><th>Channel</th><th>Hold/Poll</th></tr></thead><tbody>` +
+      data.matches.map(m => `
+        <tr>
+          <td>${esc(m.title)}</td>
+          <td class="mono">${esc(m.source)}</td>
+          <td class="mono">${esc(m.rule_id)}</td>
+          <td>${tierPill(m.tier)}</td>
+          <td class="mono">${esc(m.channel_id)}</td>
+          <td class="mono">${m.flap_hold_sec || 0}s / ${m.auto_clear_poll_sec || 0}s</td>
+        </tr>
+      `).join("") + `</tbody></table>`;
+  } catch (err) {
+    toast("Test failed: " + err.message, true);
+  }
+}
+
+function openPairModal() {
+  document.getElementById("pair-modal").classList.add("open");
+  generatePairCode();
+}
+
+function openTestPushModal() {
+  document.getElementById("test-modal").classList.add("open");
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove("open");
+}
+
+async function generatePairCode() {
+  try {
+    const data = await apiFetch("/api/admin/pair-code", {
+      method: "POST",
+      headers: CSRF_HEADERS,
+      body: "{}"
+    });
+    document.getElementById("pair-code-box").textContent = data.pairing_code;
+    document.getElementById("pair-meta").textContent = `Server: ${data.server_url} | Expires: ${fmt12h(data.expires_at)}`;
+  } catch (err) {
+    toast("Pair code error: " + err.message, true);
+  }
+}
+
+async function sendTestPush(kind) {
+  try {
+    const res = await apiFetch("/api/admin/test-push", {
+      method: "POST",
+      headers: CSRF_HEADERS,
+      body: JSON.stringify({ kind })
+    });
+    closeModal("test-modal");
+    toast(`Test '${kind}' ingested (${res.disposition}).`);
+    await loadState();
+  } catch (err) {
+    toast("Test push failed: " + err.message, true);
+  }
+}
+
+async function muteChannel(channelId, minutes) {
+  try {
+    await apiFetch(`/api/admin/channels/${encodeURIComponent(channelId)}/mute`, {
+      method: "POST",
+      headers: CSRF_HEADERS,
+      body: JSON.stringify({ minutes })
+    });
+    toast(minutes > 0 ? `Muted ${channelId} for ${minutes}m.` : `Unmuted ${channelId}.`);
+    await loadState();
+  } catch (err) {
+    toast("Mute failed: " + err.message, true);
+  }
+}
+
+function openEventModal(eventId) {
+  const evt = (appState.recent_events || []).find(x => x.event_id === eventId);
+  if (!evt) return;
+  document.getElementById("evt-modal-title").textContent = evt.title;
+  document.getElementById("evt-modal-body").innerHTML = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+      ${sevPill(evt.severity)} ${tierPill(evt.tier)}
+      <span class="chip mono">${esc(evt.disposition)}</span>
+      <span class="chip mono">${esc(evt.rule_id)}</span>
+    </div>
+    <table>
+      <tr><td class="muted">Event ID</td><td class="mono">${esc(evt.event_id)}</td></tr>
+      <tr><td class="muted">Incident ID</td><td class="mono">${esc(evt.incident_id)}</td></tr>
+      <tr><td class="muted">Dedup Key</td><td class="mono">${esc(evt.dedup_key)}</td></tr>
+      <tr><td class="muted">Source / Host</td><td class="mono">${esc(evt.source)} / ${esc(evt.host || "-")}</td></tr>
+      <tr><td class="muted">Channel</td><td class="mono">${esc(evt.channel_label)} (${esc(evt.channel_id)})</td></tr>
+      <tr><td class="muted">Occurred</td><td class="mono">${esc(fmt12h(evt.occurred_at))}</td></tr>
+      <tr><td class="muted">Received</td><td class="mono">${esc(fmt12h(evt.received_at))}</td></tr>
+      <tr><td class="muted">ACK Latency</td><td class="mono">${evt.ack_latency_ms != null ? esc(evt.ack_latency_ms) + " ms" : "-"}</td></tr>
+    </table>
+    <div class="field" style="margin-top:12px;">
+      <label>Output</label>
+      <pre class="mono" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-word;margin:0;">${esc(evt.output || "(none)")}</pre>
+    </div>
+    ${evt.deep_link_url ? `<div style="margin-top:12px;"><a class="btn btn-primary" href="${esc(evt.deep_link_url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-block;">Open Context Link</a></div>` : ""}
+  `;
+  document.getElementById("event-modal").classList.add("open");
+}
+
+switchView(location.pathname === "/status" ? "status" : "config");
+loadState();
+</script>
+</body>
+</html>
