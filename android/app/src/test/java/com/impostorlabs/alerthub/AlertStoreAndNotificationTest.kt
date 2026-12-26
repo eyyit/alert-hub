@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import com.impostorlabs.alerthub.data.AlertDatabaseHelper
+import com.impostorlabs.alerthub.data.AlertEvent
 import com.impostorlabs.alerthub.data.AppPrefs
 import com.impostorlabs.alerthub.data.HubApiClient
 import com.impostorlabs.alerthub.push.NotificationHelper
@@ -188,5 +189,49 @@ class AlertStoreAndNotificationTest {
         val stored = db.getEventByDedupKey("borg:nightly")
         assertNotNull(stored)
         assertEquals("tick", stored?.state)
+    }
+
+    @Test
+    fun optionAShadeUsesChannelHeaderAndFullWidthMessageWithoutSubText() {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val playing = AlertEvent(
+            eventId = "ev-play-1",
+            incidentId = "inc-play-1",
+            dedupKey = "playing:1",
+            channelId = "playing",
+            channelLabel = "Playing",
+            tier = "silent_tick",
+            severity = "info",
+            state = "tick",
+            title = "User (1080) Sample Movie 198.51.100.10",
+            subtitle = "",
+            host = "",
+            output = "",
+            deepLinkUrl = "",
+            occurredAt = 1_766_500_600L,
+            updatedAt = 1_766_500_600L
+        )
+        val notifId = NotificationHelper.showEventNotification(context, db, playing, postSilentTicks = true)
+        assertNotNull(notifId)
+        val posted = shadowOf(nm).allNotifications.single()
+        val extras = posted.extras
+        assertEquals("Playing", extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString())
+        assertEquals("User (1080) Sample Movie 198.51.100.10", extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString())
+        assertNull(extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT))
+
+        val nagios = playing.copy(
+            eventId = "ev-nag-1",
+            dedupKey = "nagios:host1:PING",
+            channelId = "nagios",
+            channelLabel = "Nagios",
+            tier = "active_autoclear",
+            severity = "critical",
+            state = "firing",
+            title = "PING CRITICAL - Packet loss = 100%",
+            host = "host-01",
+            output = "RTA = 0.00 ms"
+        )
+        assertEquals("Nagios · host-01", NotificationHelper.buildShadeHeader(nagios))
+        assertEquals("PING CRITICAL - Packet loss = 100%\nRTA = 0.00 ms", NotificationHelper.buildShadeExpanded(nagios))
     }
 }

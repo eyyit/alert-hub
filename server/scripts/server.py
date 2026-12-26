@@ -440,8 +440,7 @@ class AlertHubApp:
             self._stop_event.wait(self.config.timer_interval_sec)
 
     def _subtitle_for(self, incident: dict[str, Any]) -> str:
-        parts = [p for p in (incident.get("channel_label"), incident.get("host"), str(incident.get("severity", "")).upper()) if p]
-        return " - ".join(parts)
+        return str(incident.get("host") or "").strip()
 
     def _dispatch_fcm_all(
         self, incident: dict[str, Any], event_id: str, push_action: str, *, now: int | None = None

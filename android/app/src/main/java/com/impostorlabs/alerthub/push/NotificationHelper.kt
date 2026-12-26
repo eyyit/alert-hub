@@ -156,19 +156,9 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val timeText = if (event.occurredAt > 0L) TimeFormat.formatTime12h(event.occurredAt) else ""
-        val metaLine = listOf(event.channelLabel, event.host, timeText)
-            .filter { it.isNotBlank() }
-            .joinToString(" · ")
-        val bodyText = event.subtitle.ifBlank { event.output.trim().take(160) }.ifBlank { metaLine }
-        val expandedText = buildString {
-            if (metaLine.isNotBlank()) append(metaLine)
-            val detail = event.output.trim().ifBlank { event.subtitle.trim() }
-            if (detail.isNotBlank()) {
-                if (isNotEmpty()) append("\n")
-                append(detail.take(400))
-            }
-        }
+        val headerTitle = buildShadeHeader(event)
+        val messageBody = TimeFormat.stripEmDashes(event.title.trim())
+        val expandedText = buildShadeExpanded(event)
 
         val isUrgent = event.tier.equals("urgent", ignoreCase = true)
         val priority = if (isUrgent) {
@@ -185,10 +175,9 @@ object NotificationHelper {
         val notification = NotificationCompat.Builder(context, event.channelId)
             .setSmallIcon(R.drawable.ic_stat_home_alerts)
             .setColor(accentColor)
-            .setContentTitle(TimeFormat.stripEmDashes(event.title))
-            .setContentText(TimeFormat.stripEmDashes(bodyText))
-            .setSubText(event.channelLabel.ifBlank { null })
-            .setStyle(NotificationCompat.BigTextStyle().bigText(TimeFormat.stripEmDashes(expandedText)))
+            .setContentTitle(headerTitle)
+            .setContentText(messageBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
             .setContentIntent(contentPi)
             .setAutoCancel(false)
             .setOnlyAlertOnce(false)
@@ -201,6 +190,28 @@ object NotificationHelper {
 
         nm.notify(notifId, notification)
         return notifId
+    }
+
+    internal fun buildShadeHeader(event: AlertEvent): String {
+        val label = TimeFormat.stripEmDashes(event.channelLabel.trim())
+        val host = TimeFormat.stripEmDashes(event.host.trim())
+        if (label.isEmpty()) {
+            return TimeFormat.stripEmDashes(event.title.trim()).ifEmpty { "Alert Hub" }
+        }
+        if (host.isNotEmpty() && !label.contains(host, ignoreCase = true)) {
+            return "$label · $host"
+        }
+        return label
+    }
+
+    internal fun buildShadeExpanded(event: AlertEvent): String {
+        val title = TimeFormat.stripEmDashes(event.title.trim())
+        val output = TimeFormat.stripEmDashes(event.output.trim())
+        if (output.isEmpty() || output.equals(title, ignoreCase = true)) {
+            return title
+        }
+        if (title.isEmpty()) return output.take(400)
+        return "$title\n${output.take(400)}"
     }
 
     fun cancelEventNotification(
