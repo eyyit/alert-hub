@@ -321,6 +321,25 @@
 
     <div class="card">
       <div class="card-head">
+        <h2>Channels &amp; Shade Grouping</h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Channel</th>
+              <th>Label</th>
+              <th>Tier</th>
+              <th>Shade Grouping</th>
+            </tr>
+          </thead>
+          <tbody id="cfg-channels-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
         <h2>Ordered Routing Rules (first match wins)</h2>
         <button class="btn-primary" onclick="openRuleDrawer(-1)">+ Add Rule</button>
       </div>
@@ -661,6 +680,31 @@ function renderConfig() {
   document.getElementById("cfg-ack-timeout").value = draftConfig.receipt_ack_timeout_sec || 45;
   document.getElementById("cfg-fallback-email").checked = draftConfig.fallback_email_enabled !== false;
 
+  const chMap = draftConfig.channels || {};
+  const chTbody = document.getElementById("cfg-channels-tbody");
+  if (chTbody) {
+    const chKeys = Object.keys(chMap).sort();
+    chTbody.innerHTML = chKeys.length
+      ? chKeys.map(chId => {
+          const meta = chMap[chId] || {};
+          const gm = meta.group_mode === "chat" ? "chat" : "individual";
+          return `
+            <tr>
+              <td class="mono" style="color:var(--title);font-weight:700;">${esc(chId)}</td>
+              <td>${esc(meta.label || chId)}</td>
+              <td>${tierPill(meta.tier || "silent_tick")}</td>
+              <td>
+                <select onchange="setChannelGroupMode('${esc(chId)}', this.value)" style="${gm === "chat" ? "border-color:var(--green);color:var(--green);" : ""}">
+                  <option value="individual" ${gm === "individual" ? "selected" : ""}>Individual (per alert)</option>
+                  <option value="chat" ${gm === "chat" ? "selected" : ""}>Chat (1 swipe clears all)</option>
+                </select>
+              </td>
+            </tr>
+          `;
+        }).join("")
+      : '<tr><td colspan="4" class="muted">No channels defined.</td></tr>';
+  }
+
   const tbody = document.getElementById("rules-tbody");
   tbody.innerHTML = draftConfig.rules.map((r, i) => `
     <tr class="draggable" draggable="true"
@@ -780,6 +824,16 @@ function syncDraftMeta() {
   draftConfig.mode = document.getElementById("cfg-mode").value;
   draftConfig.receipt_ack_timeout_sec = Number(document.getElementById("cfg-ack-timeout").value || 45);
   draftConfig.fallback_email_enabled = document.getElementById("cfg-fallback-email").checked;
+}
+
+function setChannelGroupMode(chId, mode) {
+  if (!draftConfig.channels || !draftConfig.channels[chId]) return;
+  if (mode === "chat") {
+    draftConfig.channels[chId].group_mode = "chat";
+  } else {
+    delete draftConfig.channels[chId].group_mode;
+  }
+  renderConfig();
 }
 
 function moveRule(idx, delta) {

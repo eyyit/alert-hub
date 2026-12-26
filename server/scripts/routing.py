@@ -23,6 +23,7 @@ VALID_TIERS = (
 )
 VALID_STATES = ("firing", "resolved", "tick")
 VALID_SEVERITIES = ("critical", "warning", "unknown", "recovery", "info")
+VALID_GROUP_MODES = ("individual", "chat")
 
 _RULE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _CHANNEL_RE = re.compile(r"^(?:\{source\}|[a-z0-9][a-z0-9._-]{0,63})$")
@@ -68,6 +69,7 @@ class MatchResult:
     flap_hold_sec: int
     auto_clear_poll_sec: int
     recipients: tuple[str, ...]
+    group_mode: str = "individual"
 
 
 def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, list[str]]:
@@ -105,8 +107,18 @@ def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, l
             if ch_tier not in VALID_TIERS:
                 errors.append(f"Channel '{ch_id}' has invalid tier '{ch_tier}'.")
                 continue
+            ch_group_mode = str(ch_meta.get("group_mode", "individual")).strip().lower()
+            if ch_group_mode not in VALID_GROUP_MODES:
+                errors.append(
+                    f"Channel '{ch_id}' has invalid group_mode '{ch_group_mode}'. "
+                    f"Must be one of: {', '.join(VALID_GROUP_MODES)}."
+                )
+                continue
             label = str(ch_meta.get("label") or humanize_channel(key)).strip()
-            channels_out[key] = {"label": label[:64], "tier": ch_tier}
+            entry: dict[str, str] = {"label": label[:64], "tier": ch_tier}
+            if ch_group_mode != "individual":
+                entry["group_mode"] = ch_group_mode
+            channels_out[key] = entry
 
     raw_rules = raw_data.get("rules")
     if not isinstance(raw_rules, list) or not raw_rules:
@@ -486,6 +498,7 @@ class RoutingEngine:
             channel_id = raw_channel.replace("{source}", source_slug)
             meta = channels.get(channel_id)
             channel_label = meta["label"] if meta else humanize_channel(channel_id)
+            group_mode = (meta or {}).get("group_mode", "individual")
             return MatchResult(
                 rule_id=rule["id"],
                 channel_id=channel_id,
@@ -494,6 +507,7 @@ class RoutingEngine:
                 flap_hold_sec=int(rule.get("flap_hold_sec", 0)),
                 auto_clear_poll_sec=int(rule.get("auto_clear_poll_sec", 0)),
                 recipients=tuple(rule.get("recipients") or ()),
+                group_mode=group_mode,
             )
 
         meta = channels.get(source_slug)
@@ -505,4 +519,5 @@ class RoutingEngine:
             flap_hold_sec=0,
             auto_clear_poll_sec=0,
             recipients=("primary_app",),
+            group_mode=(meta or {}).get("group_mode", "individual"),
         )

@@ -234,4 +234,46 @@ class AlertStoreAndNotificationTest {
         assertEquals("Nagios · host-01", NotificationHelper.buildShadeHeader(nagios))
         assertEquals("PING CRITICAL - Packet loss = 100%\nRTA = 0.00 ms", NotificationHelper.buildShadeExpanded(nagios))
     }
+
+    @Test
+    fun chatGroupedChannelReusesSingleNotificationAndClearsAllInOneShot() {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ev1 = AlertEvent(
+            eventId = "ev-arr-1",
+            incidentId = "inc-arr-1",
+            dedupKey = "arr:1",
+            channelId = "arr",
+            channelLabel = "Arr",
+            tier = "silent_tick",
+            severity = "info",
+            state = "tick",
+            title = "Movie Downloaded: Sample One [1080p]",
+            subtitle = "",
+            host = "",
+            output = "",
+            deepLinkUrl = "",
+            occurredAt = 1_766_500_700L,
+            updatedAt = 1_766_500_700L
+        )
+        val ev2 = ev1.copy(
+            eventId = "ev-arr-2",
+            incidentId = "inc-arr-2",
+            dedupKey = "arr:2",
+            title = "Episode Grabbed: Sample Show 2x04 [1080p]"
+        )
+
+        val id1 = NotificationHelper.showEventNotification(context, db, ev1, postSilentTicks = true, groupMode = "chat")
+        val id2 = NotificationHelper.showEventNotification(context, db, ev2, postSilentTicks = true, groupMode = "chat")
+        assertNotNull(id1)
+        assertEquals(id1, id2)
+        assertEquals(1, shadowOf(nm).allNotifications.size)
+        val posted = shadowOf(nm).allNotifications.single()
+        assertEquals("Arr", posted.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString())
+        assertEquals(2, prefs.getChatNotificationLines("arr").size)
+        assertNotNull(posted.deleteIntent)
+
+        assertTrue(NotificationHelper.cancelChannelNotification(context, db, "arr"))
+        assertEquals(0, shadowOf(nm).allNotifications.size)
+        assertTrue(prefs.getChatNotificationLines("arr").isEmpty())
+    }
 }

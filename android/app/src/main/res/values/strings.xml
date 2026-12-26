@@ -78,4 +78,5 @@
     <string name="watchdog_notif_title">Alert Hub unreachable</string>
     <string name="watchdog_notif_body">Alert Hub unreachable (%1$s)</string>
     <string name="chooser_google_task">Send to Google Task</string>
+    <string name="action_ack_all">Ack all</string>
 </resources>

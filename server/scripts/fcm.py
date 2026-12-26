@@ -62,6 +62,7 @@ def build_fcm_message(
     output: str = "",
     deep_link_url: str = "",
     occurred_at: int | float = 0,
+    group_mode: str = "individual",
 ) -> dict[str, Any]:
     """Build a data-only FCM HTTP v1 message payload (no notification block)."""
     priority = priority_for(tier, push_action)
@@ -72,6 +73,7 @@ def build_fcm_message(
         "push_action": _clip(push_action, 32),
         "channel_id": _clip(channel_id, 128),
         "channel_label": _clip(channel_label, 128),
+        "group_mode": _clip(group_mode or "individual", 32),
         "tier": _clip(tier, 64),
         "severity": _clip(severity, 32),
         "state": _clip(state, 32),

@@ -30,10 +30,12 @@ object NotificationHelper {
     const val ACTION_ACK = "com.impostorlabs.alerthub.ACTION_ACK"
     const val ACTION_SNOOZE_1H = "com.impostorlabs.alerthub.ACTION_SNOOZE_1H"
     const val ACTION_OPEN_TASK = "com.impostorlabs.alerthub.ACTION_OPEN_TASK"
+    const val ACTION_CLEAR_CHANNEL = "com.impostorlabs.alerthub.ACTION_CLEAR_CHANNEL"
 
     const val EXTRA_EVENT_ID = "extra_event_id"
     const val EXTRA_DEDUP_KEY = "extra_dedup_key"
     const val EXTRA_NOTIF_ID = "extra_notif_id"
+    const val EXTRA_CHANNEL_ID = "extra_channel_id"
     const val EXTRA_OPEN_TASK_INTENT = "open_task_intent"
     const val EXTRA_OPEN_EVENT_ID = "open_event_id"
 
@@ -89,7 +91,8 @@ object NotificationHelper {
         context: Context,
         db: AlertDatabaseHelper,
         event: AlertEvent,
-        postSilentTicks: Boolean = false
+        postSilentTicks: Boolean = false,
+        groupMode: String = "individual"
     ): Int? {
         if (!shouldPostToShade(event.tier, postSilentTicks)) {
             return null
@@ -99,6 +102,11 @@ object NotificationHelper {
         }
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureChannel(context, event.channelId, event.channelLabel, event.tier)
+
+        if (groupMode.equals("chat", ignoreCase = true)) {
+            return showChatGroupedNotification(context, nm, db, event)
+        }
+
         val notifId = db.getOrCreateNotifId(event.dedupKey)
         val accentColor = accentColorForSeverity(context, event.severity, event.state)
 
@@ -190,6 +198,90 @@ object NotificationHelper {
 
         nm.notify(notifId, notification)
         return notifId
+    }
+
+    private fun showChatGroupedNotification(
+        context: Context,
+        nm: NotificationManager,
+        db: AlertDatabaseHelper,
+        event: AlertEvent
+    ): Int {
+        val channelKey = "channel:${event.channelId}"
+        val notifId = db.getOrCreateNotifId(channelKey)
+        val accentColor = accentColorForSeverity(context, event.severity, event.state)
+        val headerTitle = TimeFormat.stripEmDashes(event.channelLabel.trim()).ifEmpty { "Alert Hub" }
+        val latestLine = TimeFormat.stripEmDashes(event.title.trim()).ifEmpty { headerTitle }
+
+        val prefs = AppPrefs(context)
+        val lines = prefs.appendChatNotificationLine(event.channelId, latestLine)
+
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_CHANNEL_ID, event.channelId)
+            putExtra(EXTRA_OPEN_EVENT_ID, event.eventId)
+        }
+        val contentPi = PendingIntent.getActivity(
+            context,
+            notifId * 10,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val clearIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = ACTION_CLEAR_CHANNEL
+            putExtra(EXTRA_CHANNEL_ID, event.channelId)
+            putExtra(EXTRA_NOTIF_ID, notifId)
+        }
+        val clearPi = PendingIntent.getBroadcast(
+            context,
+            notifId * 10 + 4,
+            clearIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val inbox = NotificationCompat.InboxStyle().setBigContentTitle(headerTitle)
+        val visible = if (lines.size > 5) lines.takeLast(5) else lines
+        for (line in visible) {
+            inbox.addLine(line)
+        }
+        if (lines.size > 5) {
+            inbox.setSummaryText("+${lines.size - 5} more")
+        } else if (lines.size > 1) {
+            inbox.setSummaryText("${lines.size} messages")
+        }
+
+        val notification = NotificationCompat.Builder(context, event.channelId)
+            .setSmallIcon(R.drawable.ic_stat_home_alerts)
+            .setColor(accentColor)
+            .setContentTitle(headerTitle)
+            .setContentText(latestLine)
+            .setNumber(lines.size)
+            .setStyle(inbox)
+            .setContentIntent(contentPi)
+            .setDeleteIntent(clearPi)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .addAction(R.drawable.ic_check, context.getString(R.string.action_ack_all), clearPi)
+            .build()
+
+        nm.notify(notifId, notification)
+        return notifId
+    }
+
+    fun cancelChannelNotification(
+        context: Context,
+        db: AlertDatabaseHelper,
+        channelId: String
+    ): Boolean {
+        val channelKey = "channel:$channelId"
+        AppPrefs(context).clearChatNotificationLines(channelId)
+        val notifId = db.getNotifId(channelKey) ?: return false
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(notifId)
+        db.markNotifCleared(channelKey)
+        return true
     }
 
     internal fun buildShadeHeader(event: AlertEvent): String {
@@ -319,6 +411,7 @@ object NotificationHelper {
         if (data.isEmpty()) return "ignored"
         val pushAction = data["push_action"].orEmpty().trim().lowercase()
         val incomingState = data["state"].orEmpty().trim().lowercase()
+        val groupMode = data["group_mode"].orEmpty().trim().lowercase().ifBlank { "individual" }
         val event = parseFcmEvent(data, nowSeconds)
         val telemetry = DeviceTelemetry.collect(context)
 
@@ -339,13 +432,19 @@ object NotificationHelper {
             pushAction == "tick" -> {
                 db.upsertEvent(event.copy(state = "tick"))
                 if (prefs.postSilentTicksToShade) {
-                    showEventNotification(context, db, event, postSilentTicks = true)
+                    showEventNotification(context, db, event, postSilentTicks = true, groupMode = groupMode)
                 }
                 "tick_stored"
             }
             else -> {
                 db.upsertEvent(event)
-                showEventNotification(context, db, event, postSilentTicks = prefs.postSilentTicksToShade)
+                showEventNotification(
+                    context,
+                    db,
+                    event,
+                    postSilentTicks = prefs.postSilentTicksToShade,
+                    groupMode = groupMode
+                )
                 "displayed"
             }
         }

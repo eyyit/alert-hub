@@ -699,5 +699,39 @@ class HttpContractTests(unittest.TestCase):
         st, _, state_raw2 = self._req("GET", "/api/admin/state", headers=admin_hdrs)
         self.assertNotIn(dev2, [d["device_id"] for d in json.loads(state_raw2)["devices"]])
 
+    def test_channel_group_mode_validation_and_fcm_payload(self):
+        import fcm
+        import routing
+        cfg = {
+            "mode": "parallel_shadow",
+            "channels": {
+                "arr": {"label": "Arr", "tier": "silent_tick", "group_mode": "chat"},
+                "alert": {"label": "Alert", "tier": "urgent", "group_mode": "individual"},
+            },
+            "rules": [
+                {"id": "arr-rule", "sources": ["radarr"], "tier": "silent_tick", "channel": "arr", "recipients": ["primary_app"]},
+                {"id": "bad-catch", "sources": ["*"], "tier": "silent_tick", "channel": "alert", "recipients": ["primary_app"]},
+            ],
+        }
+        norm, _, errs = routing.validate_config(cfg)
+        self.assertEqual(errs, [])
+        self.assertEqual(norm["channels"]["arr"]["group_mode"], "chat")
+        self.assertNotIn("group_mode", norm["channels"]["alert"])
+        msg = fcm.build_fcm_message(
+            "tok",
+            event_id="e1",
+            incident_id="i1",
+            dedup_key="d1",
+            push_action="tick",
+            channel_id="arr",
+            channel_label="Arr",
+            group_mode="chat",
+            tier="silent_tick",
+            severity="info",
+            state="tick",
+            title="Movie Downloaded",
+        )
+        self.assertEqual(msg["message"]["data"]["group_mode"], "chat")
+
 if __name__ == "__main__":
     unittest.main()

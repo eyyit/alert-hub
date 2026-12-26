@@ -2,6 +2,7 @@ package com.impostorlabs.alerthub.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
 
 class AppPrefs(context: Context) {
     private val prefs: SharedPreferences =
@@ -148,6 +149,46 @@ class AppPrefs(context: Context) {
             .apply()
     }
 
+    fun appendChatNotificationLine(channelId: String, line: String, maxLines: Int = 25): List<String> {
+        val key = KEY_CHAT_LINES_PREFIX + channelId.trim().lowercase()
+        val existing = getChatNotificationLines(channelId).toMutableList()
+        val clean = line.trim()
+        if (clean.isNotEmpty()) {
+            existing.add(clean)
+        }
+        val trimmed = if (existing.size > maxLines) {
+            existing.subList(existing.size - maxLines, existing.size).toList()
+        } else {
+            existing.toList()
+        }
+        val arr = JSONArray()
+        for (item in trimmed) arr.put(item)
+        prefs.edit().putString(key, arr.toString()).apply()
+        return trimmed
+    }
+
+    fun getChatNotificationLines(channelId: String): List<String> {
+        val key = KEY_CHAT_LINES_PREFIX + channelId.trim().lowercase()
+        val raw = prefs.getString(key, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "").trim()
+                    if (s.isNotEmpty()) add(s)
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun clearChatNotificationLines(channelId: String) {
+        val key = KEY_CHAT_LINES_PREFIX + channelId.trim().lowercase()
+        prefs.edit().remove(key).apply()
+    }
+
     companion object {
         const val PREFS_NAME = "home_alerts_prefs"
         const val DEFAULT_SERVER_URL = ""
@@ -174,6 +215,7 @@ class AppPrefs(context: Context) {
         private const val KEY_FB_APP_ID = "fb_app_id"
         private const val KEY_FB_API_KEY = "fb_api_key"
         private const val KEY_FB_SENDER_ID = "fb_sender_id"
+        private const val KEY_CHAT_LINES_PREFIX = "chat_notif_lines_"
 
         fun normalizeUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

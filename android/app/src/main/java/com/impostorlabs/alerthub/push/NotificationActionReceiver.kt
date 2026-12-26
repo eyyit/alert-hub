@@ -15,7 +15,12 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val eventId = intent.getStringExtra(NotificationHelper.EXTRA_EVENT_ID).orEmpty()
         val dedupKey = intent.getStringExtra(NotificationHelper.EXTRA_DEDUP_KEY).orEmpty()
-        if (eventId.isBlank() && dedupKey.isBlank()) return
+        val channelId = intent.getStringExtra(NotificationHelper.EXTRA_CHANNEL_ID).orEmpty()
+        if (action == NotificationHelper.ACTION_CLEAR_CHANNEL) {
+            if (channelId.isBlank()) return
+        } else if (eventId.isBlank() && dedupKey.isBlank()) {
+            return
+        }
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext
@@ -27,6 +32,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val now = System.currentTimeMillis() / 1000L
 
                 when (action) {
+                    NotificationHelper.ACTION_CLEAR_CHANNEL -> {
+                        NotificationHelper.cancelChannelNotification(appContext, db, channelId)
+                    }
                     NotificationHelper.ACTION_ACK -> {
                         if (dedupKey.isNotBlank()) {
                             db.updateEventState(dedupKey, state = "acked", ackedAt = now, updatedAt = now)

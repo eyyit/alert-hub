@@ -458,6 +458,8 @@ class AlertHubApp:
                 now=now,
             )
             return results
+        ch_meta = self.routing.channel_meta().get(incident["channel_id"]) or {}
+        group_mode = str(ch_meta.get("group_mode") or "individual")
         for dev in devices:
             res = self.fcm.send_data(
                 dev["fcm_token"],
@@ -467,6 +469,7 @@ class AlertHubApp:
                 push_action=push_action,
                 channel_id=incident["channel_id"],
                 channel_label=incident["channel_label"],
+                group_mode=group_mode,
                 tier=incident["tier"],
                 severity=incident["severity"],
                 state=incident["state"],
