@@ -921,5 +921,38 @@ class HttpContractTests(unittest.TestCase):
         self.assertIs(channels_by_id["infra-alerts"]["email_enabled"], False)
         self.assertIs(channels_by_id["urgent"]["email_enabled"], True)
 
+    def test_favicon_routes_and_html_links(self):
+        st, hdrs, svg = self._req("GET", "/favicon.svg")
+        self.assertEqual(st, 200)
+        self.assertIn("image/svg+xml", hdrs.get("Content-Type", ""))
+        self.assertIn(b"<svg", svg)
+        self.assertIn(b"radialGradient", svg)
+        self.assertIn(b"#2ef0b4", svg)
+        self.assertIn(b"#0dbd8b", svg)
+
+        st, hdrs, svg_pub = self._req("GET", "/api/v1/favicon.svg")
+        self.assertEqual(st, 200)
+        self.assertEqual(svg_pub, svg)
+
+        st, hdrs, ico = self._req("GET", "/favicon.ico")
+        self.assertEqual(st, 200)
+        self.assertIn("image/x-icon", hdrs.get("Content-Type", ""))
+        self.assertEqual(ico[:4], b"\x00\x00\x01\x00")
+
+        st, hdrs, png = self._req("GET", "/apple-touch-icon.png")
+        self.assertEqual(st, 200)
+        self.assertIn("image/png", hdrs.get("Content-Type", ""))
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+
+        st, _, html_ui = self._req("GET", "/config")
+        self.assertEqual(st, 200)
+        self.assertIn(b'href="/favicon.svg"', html_ui)
+        self.assertIn(b'href="/favicon.ico"', html_ui)
+        self.assertIn(b'href="/apple-touch-icon.png"', html_ui)
+
+        st, _, html_priv = self._req("GET", "/api/v1/privacy")
+        self.assertEqual(st, 200)
+        self.assertIn(b'href="/api/v1/favicon.svg"', html_priv)
+
 if __name__ == "__main__":
     unittest.main()

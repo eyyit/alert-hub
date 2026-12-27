@@ -40,6 +40,9 @@ from tasks_api import GoogleTasksClient
 
 LOGGER = logging.getLogger("alert_hub")
 UI_HTML_PATH = SCRIPT_DIR / "ui.html"
+FAVICON_SVG_PATH = SCRIPT_DIR / "favicon.svg"
+FAVICON_ICO_PATH = SCRIPT_DIR / "favicon.ico"
+APPLE_TOUCH_ICON_PATH = SCRIPT_DIR / "apple-touch-icon.png"
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
 PAIR_RATE_LIMIT_MAX = 5
 PAIR_RATE_LIMIT_WINDOW_SEC = 60
@@ -806,6 +809,33 @@ def make_handler(app: AlertHubApp):
                 self._send_bytes(HTTPStatus.OK, html_bytes, "text/html; charset=utf-8", cache_control="no-cache")
                 return
 
+            if path in ("/favicon.svg", "/api/v1/favicon.svg"):
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    FAVICON_SVG_PATH.read_bytes(),
+                    "image/svg+xml",
+                    cache_control="public, max-age=86400",
+                )
+                return
+
+            if path == "/favicon.ico":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    FAVICON_ICO_PATH.read_bytes(),
+                    "image/x-icon",
+                    cache_control="public, max-age=86400",
+                )
+                return
+
+            if path == "/apple-touch-icon.png":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    APPLE_TOUCH_ICON_PATH.read_bytes(),
+                    "image/png",
+                    cache_control="public, max-age=86400",
+                )
+                return
+
             if path == "/api/v1/health":
                 self._send_json(
                     HTTPStatus.OK,
@@ -825,6 +855,7 @@ def make_handler(app: AlertHubApp):
                     "<html lang=\"en\"><head><meta charset=\"utf-8\">"
                     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                     "<title>Alert Hub Privacy Policy</title>"
+                    "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/api/v1/favicon.svg\">"
                     "<style>"
                     "body{margin:0;background:#0f172a;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.6;}"
                     ".wrap{max-width:720px;margin:0 auto;padding:32px 20px;}"
