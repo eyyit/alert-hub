@@ -292,22 +292,23 @@ class FcmAndEngineTests(unittest.TestCase):
             finally:
                 app.storage.close()
 
-    def test_per_channel_email_disabled_suppresses_fallback_and_urgent_email(self):
+    def test_per_channel_fallback_mode_controls_suppress_legacy_and_hub_delivery(self):
         with tempfile.TemporaryDirectory() as tmp:
-            app, fcm, _, _ = self._make_app(tmp, mode="cutover_live")
+            app, fcm, _, _ = self._make_app(tmp, mode="parallel_shadow")
             try:
                 cfg, _ = app.routing.snapshot()
-                cfg["channels"]["infra-alerts"]["email_enabled"] = False
-                cfg["channels"]["sensors"]["email_enabled"] = False
-                cfg["channels"]["urgent"]["email_enabled"] = False
+                cfg["channels"]["infra-alerts"]["fallback_mode"] = "app_only"
+                cfg["channels"]["sensors"]["fallback_mode"] = "app_only"
+                cfg["channels"]["infra-warnings"]["fallback_mode"] = "hub_fallback"
+                cfg["channels"]["urgent"]["fallback_mode"] = "app_only"
                 app.routing.apply_candidate(cfg)
 
                 now = 1_800_000_000
-                # 1) Channel with email_enabled=false skips fallback email on missed ACK
-                app.ingest_normalized(
+                # 1) app_only in parallel_shadow returns suppress_legacy=True and sends no Hub email
+                res1 = app.ingest_normalized(
                     {
                         "source": "nagios",
-                        "dedup_key": "nagios:server:disk-noemail",
+                        "dedup_key": "nagios:server:disk-apponly",
                         "state": "firing",
                         "severity": "warning",
                         "title": "Disk low",
@@ -325,14 +326,16 @@ class FcmAndEngineTests(unittest.TestCase):
                     },
                     now=now,
                 )
+                self.assertIs(res1["suppress_legacy"], True)
+                self.assertEqual(res1["fallback_mode"], "app_only")
                 app.process_due_timers(now=now + 60)
                 self.assertEqual(FakeSmtp.sent, [])
 
-                # 2) Flap-held channel with email_enabled=false pushes after hold, no fallback email
-                app.ingest_normalized(
+                # 2) Flap-held app_only channel pushes after hold, no fallback email
+                res2 = app.ingest_normalized(
                     {
                         "source": "nagios",
-                        "dedup_key": "nagios:hallway:temp-noemail",
+                        "dedup_key": "nagios:hallway:temp-apponly",
                         "state": "firing",
                         "severity": "warning",
                         "title": "Temp sensor offline",
@@ -350,15 +353,16 @@ class FcmAndEngineTests(unittest.TestCase):
                     },
                     now=now,
                 )
+                self.assertIs(res2["suppress_legacy"], True)
                 app.process_due_timers(now=now + 610)
                 app.process_due_timers(now=now + 700)
                 self.assertEqual(FakeSmtp.sent, [])
 
-                # 3) Urgent channel with email_enabled=false suppresses email but preserves SMS
-                app.ingest_normalized(
+                # 3) Urgent channel with app_only suppresses ALL Hub external email/SMS too
+                res3 = app.ingest_normalized(
                     {
                         "source": "device_monitor",
-                        "dedup_key": "device:ev:noemail",
+                        "dedup_key": "device:ev:apponly",
                         "state": "firing",
                         "severity": "critical",
                         "title": "EV unplugged",
@@ -376,13 +380,12 @@ class FcmAndEngineTests(unittest.TestCase):
                     },
                     now=now,
                 )
+                self.assertIs(res3["suppress_legacy"], True)
                 app.process_due_timers(now=now + 60)
-                self.assertEqual(len(FakeSmtp.sent), 1)
-                self.assertEqual(FakeSmtp.sent[0][1], ["15550007600@vtext.com"])
+                self.assertEqual(FakeSmtp.sent, [])
 
-                # 4) Enabled channel (infra-warnings) still sends fallback email
-                FakeSmtp.sent.clear()
-                app.ingest_normalized(
+                # 4) hub_fallback cuts over a single channel while global mode is still parallel_shadow
+                res4 = app.ingest_normalized(
                     {
                         "source": "graylog",
                         "dedup_key": "graylog:auth:fail",
@@ -403,13 +406,19 @@ class FcmAndEngineTests(unittest.TestCase):
                     },
                     now=now,
                 )
+                self.assertIs(res4["suppress_legacy"], True)
+                self.assertEqual(res4["fallback_mode"], "hub_fallback")
                 app.process_due_timers(now=now + 60)
                 self.assertEqual(len(FakeSmtp.sent), 1)
                 self.assertEqual(FakeSmtp.sent[0][1], ["e-test@example.invalid"])
 
-                # 5) Disabling email while ACK timer is already queued stops send at fire time
+                # 5) legacy mode keeps suppress_legacy=False and sends no Hub email even in cutover_live
                 FakeSmtp.sent.clear()
-                app.ingest_normalized(
+                cfg2, _ = app.routing.snapshot()
+                cfg2["mode"] = "cutover_live"
+                cfg2["channels"]["infra-warnings"]["fallback_mode"] = "legacy"
+                app.routing.apply_candidate(cfg2)
+                res5 = app.ingest_normalized(
                     {
                         "source": "graylog",
                         "dedup_key": "graylog:auth:fail2",
@@ -430,9 +439,8 @@ class FcmAndEngineTests(unittest.TestCase):
                     },
                     now=now + 100,
                 )
-                cfg2, _ = app.routing.snapshot()
-                cfg2["channels"]["infra-warnings"]["email_enabled"] = False
-                app.routing.apply_candidate(cfg2)
+                self.assertIs(res5["suppress_legacy"], False)
+                self.assertEqual(res5["fallback_mode"], "legacy")
                 app.process_due_timers(now=now + 160)
                 self.assertEqual(FakeSmtp.sent, [])
             finally:
@@ -879,13 +887,15 @@ class HttpContractTests(unittest.TestCase):
         )
         self.assertEqual(msg["message"]["data"]["group_mode"], "chat")
 
-    def test_channel_email_enabled_validation_and_admin_state(self):
+    def test_channel_fallback_mode_validation_and_admin_state(self):
         import routing
         cfg = {
-            "mode": "cutover_live",
+            "mode": "parallel_shadow",
             "channels": {
-                "arr": {"label": "Arr", "tier": "silent_tick", "email_enabled": False},
-                "alert": {"label": "Alert", "tier": "urgent", "email_enabled": True},
+                "arr": {"label": "Arr", "tier": "silent_tick", "fallback_mode": "app_only"},
+                "alert": {"label": "Alert", "tier": "urgent", "fallback_mode": "inherit"},
+                "infra": {"label": "Infra", "tier": "active_autoclear", "fallback_mode": "hub_fallback"},
+                "old": {"label": "Old", "tier": "silent_tick", "email_enabled": False},
             },
             "rules": [
                 {"id": "arr-rule", "sources": ["radarr"], "tier": "silent_tick", "channel": "arr", "recipients": ["primary_app"]},
@@ -894,32 +904,36 @@ class HttpContractTests(unittest.TestCase):
         }
         norm, _, errs = routing.validate_config(cfg)
         self.assertEqual(errs, [])
-        self.assertIs(norm["channels"]["arr"]["email_enabled"], False)
-        self.assertNotIn("email_enabled", norm["channels"]["alert"])
+        self.assertEqual(norm["channels"]["arr"]["fallback_mode"], "app_only")
+        self.assertNotIn("fallback_mode", norm["channels"]["alert"])
+        self.assertEqual(norm["channels"]["infra"]["fallback_mode"], "hub_fallback")
+        # Legacy email_enabled: false migrates cleanly to fallback_mode: app_only
+        self.assertEqual(norm["channels"]["old"]["fallback_mode"], "app_only")
+        self.assertNotIn("email_enabled", norm["channels"]["old"])
 
         bad_cfg = {
             **cfg,
             "channels": {
-                "arr": {"label": "Arr", "tier": "silent_tick", "email_enabled": "no"},
+                "arr": {"label": "Arr", "tier": "silent_tick", "fallback_mode": "bogus"},
             },
         }
         _, _, bad_errs = routing.validate_config(bad_cfg)
-        self.assertTrue(any("email_enabled" in e for e in bad_errs))
+        self.assertTrue(any("fallback_mode" in e for e in bad_errs))
 
         admin_hdrs = {"X-Forwarded-Email": "admin@example.invalid"}
         admin_mut = {**admin_hdrs, "X-Requested-With": "alert-hub-ui"}
         st, _, state_raw = self._req("GET", "/api/admin/state", headers=admin_hdrs)
         self.assertEqual(st, 200)
         cur_routing = json.loads(state_raw)["routing"]
-        cur_routing["channels"]["infra-alerts"]["email_enabled"] = False
+        cur_routing["channels"]["infra-alerts"]["fallback_mode"] = "app_only"
         st, _, _ = self._req("PUT", "/api/admin/routing", cur_routing, headers=admin_mut)
         self.assertEqual(st, 200)
 
         st, _, state_raw2 = self._req("GET", "/api/admin/state", headers=admin_hdrs)
         self.assertEqual(st, 200)
         channels_by_id = {c["id"]: c for c in json.loads(state_raw2)["channels"]}
-        self.assertIs(channels_by_id["infra-alerts"]["email_enabled"], False)
-        self.assertIs(channels_by_id["urgent"]["email_enabled"], True)
+        self.assertEqual(channels_by_id["infra-alerts"]["fallback_mode"], "app_only")
+        self.assertEqual(channels_by_id["urgent"]["fallback_mode"], "inherit")
 
     def test_favicon_routes_and_html_links(self):
         st, hdrs, svg = self._req("GET", "/favicon.svg")

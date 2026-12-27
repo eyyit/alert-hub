@@ -496,9 +496,6 @@ class AlertHubApp:
             results.append(res)
         return results
 
-    def _fallback_email_allowed(self, channel_id: str) -> bool:
-        return self.routing.fallback_email_enabled and self.routing.channel_email_enabled(channel_id)
-
     def _dispatch_external(
         self,
         incident: dict[str, Any],
@@ -506,9 +503,10 @@ class AlertHubApp:
         *,
         reason: str,
         kinds: tuple[str, ...],
+        mode_override: str | None = None,
         now: int | None = None,
     ) -> list[dict[str, Any]]:
-        mode = self.routing.mode
+        mode = mode_override or self.routing.effective_channel_policy(incident["channel_id"])["hub_external_mode"]
         recipients = incident.get("recipients") or []
         results = self.emailer.dispatch(mode, recipients, incident, reason=reason, kinds=kinds)
         for item in results:
@@ -526,7 +524,13 @@ class AlertHubApp:
     def ingest_normalized(self, normalized: dict[str, Any], now: int | None = None) -> dict[str, Any]:
         ts = int(time.time() if now is None else now)
         match = self.routing.match(normalized)
-        result = self.storage.ingest_event(normalized, match, now=ts)
+        policy = self.routing.effective_channel_policy(match.channel_id)
+        effective_normalized = (
+            {**normalized, "legacy_notified": False}
+            if policy["suppress_legacy"] and normalized.get("legacy_notified", True)
+            else normalized
+        )
+        result = self.storage.ingest_event(effective_normalized, match, now=ts)
         incident = result["incident"]
         event_id = result["event_id"]
         actions = result["actions"]
@@ -547,11 +551,17 @@ class AlertHubApp:
         if actions["send_fcm"]:
             self._dispatch_fcm_all(incident, event_id, actions["push_action"], now=ts)
 
-        if actions["send_urgent_external"]:
-            kinds = ("email", "sms") if match.email_enabled else ("sms",)
-            self._dispatch_external(incident, event_id, reason="urgent_fanout", kinds=kinds, now=ts)
+        if actions["send_urgent_external"] and policy["hub_urgent_external"]:
+            self._dispatch_external(
+                incident,
+                event_id,
+                reason="urgent_fanout",
+                kinds=("email", "sms"),
+                mode_override=policy["hub_external_mode"],
+                now=ts,
+            )
 
-        if actions["schedule_ack_timeout"] and self._fallback_email_allowed(incident["channel_id"]):
+        if actions["schedule_ack_timeout"] and policy["hub_fallback_email"]:
             self.storage.create_timer(
                 "receipt_ack_timeout",
                 incident["incident_id"],
@@ -568,6 +578,8 @@ class AlertHubApp:
             "channel_id": result["channel_id"],
             "tier": result["tier"],
             "disposition": result["disposition"],
+            "fallback_mode": policy["fallback_mode"],
+            "suppress_legacy": policy["suppress_legacy"],
         }
 
     def process_due_timers(self, now: float | None = None) -> int:
@@ -596,7 +608,7 @@ class AlertHubApp:
                 if updated is None:
                     continue
                 self._dispatch_fcm_all(updated, updated["latest_event_id"], "notify", now=ts_int)
-                if self._fallback_email_allowed(updated["channel_id"]):
+                if self.routing.effective_channel_policy(updated["channel_id"])["hub_fallback_email"]:
                     self.storage.create_timer(
                         "receipt_ack_timeout",
                         updated["incident_id"],
@@ -615,7 +627,7 @@ class AlertHubApp:
                 if updated is None:
                     continue
                 self._dispatch_fcm_all(updated, updated["latest_event_id"], "notify", now=ts_int)
-                if self._fallback_email_allowed(updated["channel_id"]):
+                if self.routing.effective_channel_policy(updated["channel_id"])["hub_fallback_email"]:
                     self.storage.create_timer(
                         "receipt_ack_timeout",
                         updated["incident_id"],
@@ -633,20 +645,22 @@ class AlertHubApp:
                 event_id = timer["event_id"] or inc["latest_event_id"]
                 if self.storage.has_acked_receipt(event_id):
                     continue
-                if not self._fallback_email_allowed(inc["channel_id"]):
+                policy = self.routing.effective_channel_policy(inc["channel_id"])
+                if not policy["hub_fallback_email"]:
                     continue
                 self._dispatch_external(
                     inc,
                     event_id,
                     reason="receipt_ack_timeout",
                     kinds=("email",),
+                    mode_override=policy["hub_external_mode"],
                     now=ts_int,
                 )
                 self.storage.append_timeline(
                     inc["incident_id"],
                     (
                         "Fallback email shadow-suppressed (no phone ACK)"
-                        if self.routing.mode != "cutover_live"
+                        if policy["hub_external_mode"] != "cutover_live"
                         else "Fallback email sent (no phone ACK)"
                     ),
                     ts=ts_int,

@@ -24,6 +24,7 @@ VALID_TIERS = (
 VALID_STATES = ("firing", "resolved", "tick")
 VALID_SEVERITIES = ("critical", "warning", "unknown", "recovery", "info")
 VALID_GROUP_MODES = ("individual", "chat")
+VALID_FALLBACK_MODES = ("inherit", "app_only", "hub_fallback", "legacy")
 
 _RULE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _CHANNEL_RE = re.compile(r"^(?:\{source\}|[a-z0-9][a-z0-9._-]{0,63})$")
@@ -70,7 +71,7 @@ class MatchResult:
     auto_clear_poll_sec: int
     recipients: tuple[str, ...]
     group_mode: str = "individual"
-    email_enabled: bool = True
+    fallback_mode: str = "inherit"
 
 
 def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, list[str]]:
@@ -119,19 +120,32 @@ def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, l
                     f"Must be one of: {', '.join(VALID_GROUP_MODES)}."
                 )
                 continue
-            ch_email_enabled = ch_meta.get("email_enabled", True)
-            if not isinstance(ch_email_enabled, bool):
-                errors.append(
-                    f"Channel '{ch_id}' has invalid email_enabled '{ch_email_enabled}'. "
-                    "Must be a boolean."
-                )
-                continue
+            raw_fb = ch_meta.get("fallback_mode")
+            if raw_fb is None and "email_enabled" in ch_meta:
+                legacy_email_enabled = ch_meta.get("email_enabled")
+                if not isinstance(legacy_email_enabled, bool):
+                    errors.append(
+                        f"Channel '{ch_id}' has invalid email_enabled '{legacy_email_enabled}'. "
+                        "Must be a boolean."
+                    )
+                    continue
+                ch_fallback_mode = "inherit" if legacy_email_enabled else "app_only"
+            elif raw_fb is None:
+                ch_fallback_mode = "inherit"
+            else:
+                ch_fallback_mode = str(raw_fb).strip().lower()
+                if ch_fallback_mode not in VALID_FALLBACK_MODES:
+                    errors.append(
+                        f"Channel '{ch_id}' has invalid fallback_mode '{ch_fallback_mode}'. "
+                        f"Must be one of: {', '.join(VALID_FALLBACK_MODES)}."
+                    )
+                    continue
             label = str(ch_meta.get("label") or humanize_channel(key)).strip()
             entry: dict[str, Any] = {"label": label[:64], "tier": ch_tier}
             if ch_group_mode != "individual":
                 entry["group_mode"] = ch_group_mode
-            if not ch_email_enabled:
-                entry["email_enabled"] = False
+            if ch_fallback_mode != "inherit":
+                entry["fallback_mode"] = ch_fallback_mode
             channels_out[key] = entry
 
     raw_rules = raw_data.get("rules")
@@ -453,12 +467,58 @@ class RoutingEngine:
         with self._lock:
             return dict(self._config.get("channels", {}))
 
-    def channel_email_enabled(self, channel_id: str) -> bool:
+    def channel_fallback_mode(self, channel_id: str) -> str:
         with self._lock:
             meta = (self._config.get("channels") or {}).get(channel_id)
             if not isinstance(meta, dict):
-                return True
-            return bool(meta.get("email_enabled", True))
+                return "inherit"
+            val = str(meta.get("fallback_mode") or "inherit").strip().lower()
+            return val if val in VALID_FALLBACK_MODES else "inherit"
+
+    def effective_channel_policy(self, channel_id: str) -> dict[str, Any]:
+        """Resolve effective legacy suppression and Hub fallback policy for a channel."""
+        with self._lock:
+            global_mode = str(self._config.get("mode", "parallel_shadow"))
+            global_fb_email = bool(self._config.get("fallback_email_enabled", True))
+            meta = (self._config.get("channels") or {}).get(channel_id)
+            fb_mode = "inherit"
+            if isinstance(meta, dict):
+                raw = str(meta.get("fallback_mode") or "inherit").strip().lower()
+                if raw in VALID_FALLBACK_MODES:
+                    fb_mode = raw
+
+        if fb_mode == "app_only":
+            return {
+                "fallback_mode": fb_mode,
+                "suppress_legacy": True,
+                "hub_external_mode": "parallel_shadow",
+                "hub_fallback_email": False,
+                "hub_urgent_external": False,
+            }
+        if fb_mode == "hub_fallback":
+            return {
+                "fallback_mode": fb_mode,
+                "suppress_legacy": True,
+                "hub_external_mode": "cutover_live",
+                "hub_fallback_email": global_fb_email,
+                "hub_urgent_external": True,
+            }
+        if fb_mode == "legacy":
+            return {
+                "fallback_mode": fb_mode,
+                "suppress_legacy": False,
+                "hub_external_mode": "parallel_shadow",
+                "hub_fallback_email": False,
+                "hub_urgent_external": False,
+            }
+        is_live = global_mode == "cutover_live"
+        return {
+            "fallback_mode": "inherit",
+            "suppress_legacy": is_live,
+            "hub_external_mode": global_mode,
+            "hub_fallback_email": global_fb_email,
+            "hub_urgent_external": True,
+        }
 
     def validate_candidate(
         self, candidate: str | dict[str, Any]
@@ -532,7 +592,7 @@ class RoutingEngine:
             meta = channels.get(channel_id)
             channel_label = meta["label"] if meta else humanize_channel(channel_id)
             group_mode = (meta or {}).get("group_mode", "individual")
-            email_enabled = bool((meta or {}).get("email_enabled", True))
+            fallback_mode = str((meta or {}).get("fallback_mode") or "inherit")
             return MatchResult(
                 rule_id=rule["id"],
                 channel_id=channel_id,
@@ -542,7 +602,7 @@ class RoutingEngine:
                 auto_clear_poll_sec=int(rule.get("auto_clear_poll_sec", 0)),
                 recipients=tuple(rule.get("recipients") or ()),
                 group_mode=group_mode,
-                email_enabled=email_enabled,
+                fallback_mode=fallback_mode,
             )
 
         meta = channels.get(source_slug)
@@ -555,5 +615,5 @@ class RoutingEngine:
             auto_clear_poll_sec=0,
             recipients=("primary_app",),
             group_mode=(meta or {}).get("group_mode", "individual"),
-            email_enabled=bool((meta or {}).get("email_enabled", True)),
+            fallback_mode=str((meta or {}).get("fallback_mode") or "inherit"),
         )

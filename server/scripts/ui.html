@@ -338,7 +338,7 @@
               <th>Label</th>
               <th>Tier</th>
               <th>Shade Grouping</th>
-              <th>Email</th>
+              <th>Backup Delivery</th>
             </tr>
           </thead>
           <tbody id="cfg-channels-tbody"></tbody>
@@ -695,12 +695,19 @@ function renderConfig() {
   const chTbody = document.getElementById("cfg-channels-tbody");
   if (chTbody) {
     const chKeys = Object.keys(chMap).sort();
-    const globalFb = draftConfig.fallback_email_enabled !== false;
+    const globalLive = draftConfig.mode === "cutover_live";
     chTbody.innerHTML = chKeys.length
       ? chKeys.map(chId => {
           const meta = chMap[chId] || {};
           const gm = meta.group_mode === "chat" ? "chat" : "individual";
-          const emailOn = meta.email_enabled !== false;
+          const fb = meta.fallback_mode || (meta.email_enabled === false ? "app_only" : "inherit");
+          const fbStyle = fb === "app_only"
+            ? "border-color:var(--amber);color:var(--amber);"
+            : fb === "hub_fallback"
+            ? "border-color:var(--accent);color:var(--accent);"
+            : fb === "legacy"
+            ? "border-color:var(--indigo);color:var(--indigo);"
+            : "";
           return `
             <tr>
               <td class="mono" style="color:var(--title);font-weight:700;">${esc(chId)}</td>
@@ -713,9 +720,11 @@ function renderConfig() {
                 </select>
               </td>
               <td>
-                <select onchange="setChannelEmailEnabled('${esc(chId)}', this.value)" style="${!emailOn ? "border-color:var(--amber);color:var(--amber);" : ""}">
-                  <option value="true" ${emailOn ? "selected" : ""}>${globalFb ? "Enabled" : "Enabled (global fallback off)"}</option>
-                  <option value="false" ${!emailOn ? "selected" : ""}>No email (app only)</option>
+                <select onchange="setChannelFallbackMode('${esc(chId)}', this.value)" style="${fbStyle}">
+                  <option value="inherit" ${fb === "inherit" ? "selected" : ""}>Inherit global (${globalLive ? "Live" : "Shadow"})</option>
+                  <option value="app_only" ${fb === "app_only" ? "selected" : ""}>None (App only)</option>
+                  <option value="hub_fallback" ${fb === "hub_fallback" ? "selected" : ""}>Hub Email (cutover)</option>
+                  <option value="legacy" ${fb === "legacy" ? "selected" : ""}>Legacy (Matrix/email)</option>
                 </select>
               </td>
             </tr>
@@ -792,7 +801,13 @@ function renderStatus() {
         <td class="mono">${esc(c.tick_count_7d)}</td>
         <td>
           ${isMuted ? `<span class="pill pill-warn">Muted until ${esc(fmt12h(c.muted_until))}</span>` : '<span class="pill pill-ok">Active</span>'}
-          ${c.email_enabled === false ? ' <span class="pill pill-warn">No Email</span>' : ""}
+          ${c.fallback_mode === "app_only"
+            ? ' <span class="pill pill-warn">App Only</span>'
+            : c.fallback_mode === "hub_fallback"
+            ? ' <span class="pill pill-live">Hub Email</span>'
+            : c.fallback_mode === "legacy"
+            ? ' <span class="pill pill-ind">Legacy</span>'
+            : ""}
         </td>
         <td>
           ${isMuted
@@ -866,12 +881,13 @@ function setChannelGroupMode(chId, mode) {
   renderConfig();
 }
 
-function setChannelEmailEnabled(chId, val) {
+function setChannelFallbackMode(chId, mode) {
   if (!draftConfig.channels || !draftConfig.channels[chId]) return;
-  if (val === "false") {
-    draftConfig.channels[chId].email_enabled = false;
+  delete draftConfig.channels[chId].email_enabled;
+  if (mode && mode !== "inherit") {
+    draftConfig.channels[chId].fallback_mode = mode;
   } else {
-    delete draftConfig.channels[chId].email_enabled;
+    delete draftConfig.channels[chId].fallback_mode;
   }
   renderConfig();
 }
