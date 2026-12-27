@@ -110,7 +110,7 @@ data class ChannelConfig(
     val label: String,
     val tier: String,
     val groupMode: String = "individual",
-    val emailEnabled: Boolean = true
+    val fallbackMode: String = "inherit"
 )
 
 data class RoutingRule(

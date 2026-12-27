@@ -141,7 +141,7 @@ class HubApiClientTest {
                 "fallback_email_enabled": true,
                 "mobile_config_enabled": true,
                 "channels": {
-                  "media": {"label": "Media", "tier": "silent_tick", "group_mode": "chat", "email_enabled": false},
+                  "media": {"label": "Media", "tier": "silent_tick", "group_mode": "chat", "fallback_mode": "app_only"},
                   "urgent": {"label": "Urgent", "tier": "urgent"}
                 },
                 "rules": [
@@ -175,7 +175,7 @@ class HubApiClientTest {
         assertEquals(60, cfgResp.routing.receiptAckTimeoutSec)
         assertEquals(true, cfgResp.routing.mobileConfigEnabled)
         assertEquals("chat", cfgResp.routing.channels["media"]?.groupMode)
-        assertEquals(false, cfgResp.routing.channels["media"]?.emailEnabled)
+        assertEquals("app_only", cfgResp.routing.channels["media"]?.fallbackMode)
         assertEquals(1, cfgResp.routing.rules.size)
         assertEquals("nagios-crit", cfgResp.routing.rules[0].id)
 

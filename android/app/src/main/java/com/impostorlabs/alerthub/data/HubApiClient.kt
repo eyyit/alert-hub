@@ -339,12 +339,18 @@ class HubApiClient(
                 val keys = chObj.keys().asSequence().toList().sorted()
                 for (chId in keys) {
                     val meta = chObj.optJSONObject(chId) ?: continue
+                    val rawFb = meta.optString("fallback_mode", "").trim().lowercase()
+                    val fallbackMode = when {
+                        rawFb.isNotEmpty() -> rawFb
+                        meta.has("email_enabled") && !meta.optBoolean("email_enabled", true) -> "app_only"
+                        else -> "inherit"
+                    }
                     channels[chId] = ChannelConfig(
                         id = chId,
                         label = meta.optString("label", chId).ifBlank { chId },
                         tier = meta.optString("tier", "silent_tick").ifBlank { "silent_tick" },
                         groupMode = meta.optString("group_mode", "individual").ifBlank { "individual" },
-                        emailEnabled = meta.optBoolean("email_enabled", true)
+                        fallbackMode = fallbackMode
                     )
                 }
             }
@@ -390,8 +396,8 @@ class HubApiClient(
                 if (ch.groupMode == "chat") {
                     meta.put("group_mode", "chat")
                 }
-                if (!ch.emailEnabled) {
-                    meta.put("email_enabled", false)
+                if (ch.fallbackMode != "inherit") {
+                    meta.put("fallback_mode", ch.fallbackMode)
                 }
                 chObj.put(chId, meta)
             }

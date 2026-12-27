@@ -213,21 +213,34 @@ class HubConfigActivity : AppCompatActivity(), EditRuleBottomSheet.Listener {
                 renderChannels(cfg)
             }
 
-            item.btnEmailToggle.text = if (chCfg.emailEnabled) "Email: On" else "No Email"
+            val fbLabel = when (chCfg.fallbackMode) {
+                "app_only" -> "App Only"
+                "hub_fallback" -> "Hub Fallback"
+                "legacy" -> "Legacy"
+                else -> "Inherit"
+            }
+            val isNonDefaultFb = chCfg.fallbackMode != "inherit"
+            item.btnEmailToggle.text = fbLabel
             item.btnEmailToggle.setTextColor(
                 ContextCompat.getColor(
                     this,
-                    if (chCfg.emailEnabled) R.color.text_secondary else R.color.status_warn_fg
+                    if (chCfg.fallbackMode == "app_only") R.color.status_warn_fg
+                    else if (isNonDefaultFb) R.color.status_info_fg
+                    else R.color.text_secondary
                 )
             )
             item.btnEmailToggle.strokeColor = ColorStateList.valueOf(
                 ContextCompat.getColor(
                     this,
-                    if (chCfg.emailEnabled) R.color.border_slate else R.color.status_warn_border
+                    if (chCfg.fallbackMode == "app_only") R.color.status_warn_border
+                    else if (isNonDefaultFb) R.color.status_info_fg
+                    else R.color.border_slate
                 )
             )
             item.btnEmailToggle.setOnClickListener {
-                cfg.channels[chId] = chCfg.copy(emailEnabled = !chCfg.emailEnabled)
+                val modes = listOf("inherit", "app_only", "hub_fallback", "legacy")
+                val nextIdx = (modes.indexOf(chCfg.fallbackMode) + 1) % modes.size
+                cfg.channels[chId] = chCfg.copy(fallbackMode = modes[nextIdx])
                 renderChannels(cfg)
             }
 
