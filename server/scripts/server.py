@@ -493,6 +493,9 @@ class AlertHubApp:
             results.append(res)
         return results
 
+    def _fallback_email_allowed(self, channel_id: str) -> bool:
+        return self.routing.fallback_email_enabled and self.routing.channel_email_enabled(channel_id)
+
     def _dispatch_external(
         self,
         incident: dict[str, Any],
@@ -542,9 +545,10 @@ class AlertHubApp:
             self._dispatch_fcm_all(incident, event_id, actions["push_action"], now=ts)
 
         if actions["send_urgent_external"]:
-            self._dispatch_external(incident, event_id, reason="urgent_fanout", kinds=("email", "sms"), now=ts)
+            kinds = ("email", "sms") if match.email_enabled else ("sms",)
+            self._dispatch_external(incident, event_id, reason="urgent_fanout", kinds=kinds, now=ts)
 
-        if actions["schedule_ack_timeout"] and self.routing.fallback_email_enabled:
+        if actions["schedule_ack_timeout"] and self._fallback_email_allowed(incident["channel_id"]):
             self.storage.create_timer(
                 "receipt_ack_timeout",
                 incident["incident_id"],
@@ -589,7 +593,7 @@ class AlertHubApp:
                 if updated is None:
                     continue
                 self._dispatch_fcm_all(updated, updated["latest_event_id"], "notify", now=ts_int)
-                if self.routing.fallback_email_enabled:
+                if self._fallback_email_allowed(updated["channel_id"]):
                     self.storage.create_timer(
                         "receipt_ack_timeout",
                         updated["incident_id"],
@@ -608,7 +612,7 @@ class AlertHubApp:
                 if updated is None:
                     continue
                 self._dispatch_fcm_all(updated, updated["latest_event_id"], "notify", now=ts_int)
-                if self.routing.fallback_email_enabled:
+                if self._fallback_email_allowed(updated["channel_id"]):
                     self.storage.create_timer(
                         "receipt_ack_timeout",
                         updated["incident_id"],
@@ -626,7 +630,7 @@ class AlertHubApp:
                 event_id = timer["event_id"] or inc["latest_event_id"]
                 if self.storage.has_acked_receipt(event_id):
                     continue
-                if not self.routing.fallback_email_enabled:
+                if not self._fallback_email_allowed(inc["channel_id"]):
                     continue
                 self._dispatch_external(
                     inc,

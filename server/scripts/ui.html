@@ -315,13 +315,13 @@
       </div>
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
         <input id="cfg-fallback-email" type="checkbox" onchange="syncDraftMeta()">
-        Enable Option E fallback email when phone ACK times out
+        Enable Option E fallback email when phone ACK times out (master switch)
       </label>
     </div>
 
     <div class="card">
       <div class="card-head">
-        <h2>Channels &amp; Shade Grouping</h2>
+        <h2>Channels &amp; Delivery Options</h2>
       </div>
       <div class="table-wrap">
         <table>
@@ -331,6 +331,7 @@
               <th>Label</th>
               <th>Tier</th>
               <th>Shade Grouping</th>
+              <th>Email</th>
             </tr>
           </thead>
           <tbody id="cfg-channels-tbody"></tbody>
@@ -684,10 +685,12 @@ function renderConfig() {
   const chTbody = document.getElementById("cfg-channels-tbody");
   if (chTbody) {
     const chKeys = Object.keys(chMap).sort();
+    const globalFb = draftConfig.fallback_email_enabled !== false;
     chTbody.innerHTML = chKeys.length
       ? chKeys.map(chId => {
           const meta = chMap[chId] || {};
           const gm = meta.group_mode === "chat" ? "chat" : "individual";
+          const emailOn = meta.email_enabled !== false;
           return `
             <tr>
               <td class="mono" style="color:var(--title);font-weight:700;">${esc(chId)}</td>
@@ -699,10 +702,16 @@ function renderConfig() {
                   <option value="chat" ${gm === "chat" ? "selected" : ""}>Chat (1 swipe clears all)</option>
                 </select>
               </td>
+              <td>
+                <select onchange="setChannelEmailEnabled('${esc(chId)}', this.value)" style="${!emailOn ? "border-color:var(--amber);color:var(--amber);" : ""}">
+                  <option value="true" ${emailOn ? "selected" : ""}>${globalFb ? "Enabled" : "Enabled (global fallback off)"}</option>
+                  <option value="false" ${!emailOn ? "selected" : ""}>No email (app only)</option>
+                </select>
+              </td>
             </tr>
           `;
         }).join("")
-      : '<tr><td colspan="4" class="muted">No channels defined.</td></tr>';
+      : '<tr><td colspan="5" class="muted">No channels defined.</td></tr>';
   }
 
   const tbody = document.getElementById("rules-tbody");
@@ -771,7 +780,10 @@ function renderStatus() {
         <td>${tierPill(c.tier)}</td>
         <td class="mono">${esc(c.active_count)}</td>
         <td class="mono">${esc(c.tick_count_7d)}</td>
-        <td>${isMuted ? `<span class="pill pill-warn">Muted until ${esc(fmt12h(c.muted_until))}</span>` : '<span class="pill pill-ok">Active</span>'}</td>
+        <td>
+          ${isMuted ? `<span class="pill pill-warn">Muted until ${esc(fmt12h(c.muted_until))}</span>` : '<span class="pill pill-ok">Active</span>'}
+          ${c.email_enabled === false ? ' <span class="pill pill-warn">No Email</span>' : ""}
+        </td>
         <td>
           ${isMuted
             ? `<button class="btn-sm" onclick="muteChannel('${esc(c.id)}', 0)">Unmute</button>`
@@ -824,6 +836,7 @@ function syncDraftMeta() {
   draftConfig.mode = document.getElementById("cfg-mode").value;
   draftConfig.receipt_ack_timeout_sec = Number(document.getElementById("cfg-ack-timeout").value || 45);
   draftConfig.fallback_email_enabled = document.getElementById("cfg-fallback-email").checked;
+  renderConfig();
 }
 
 function setChannelGroupMode(chId, mode) {
@@ -832,6 +845,16 @@ function setChannelGroupMode(chId, mode) {
     draftConfig.channels[chId].group_mode = "chat";
   } else {
     delete draftConfig.channels[chId].group_mode;
+  }
+  renderConfig();
+}
+
+function setChannelEmailEnabled(chId, val) {
+  if (!draftConfig.channels || !draftConfig.channels[chId]) return;
+  if (val === "false") {
+    draftConfig.channels[chId].email_enabled = false;
+  } else {
+    delete draftConfig.channels[chId].email_enabled;
   }
   renderConfig();
 }

@@ -785,7 +785,7 @@ class AlertStorage:
 
     def sync_payload(
         self,
-        channel_defaults: dict[str, dict[str, str]],
+        channel_defaults: dict[str, dict[str, Any]],
         *,
         since: int = 0,
         limit: int = 200,
@@ -854,6 +854,7 @@ class AlertStorage:
                 "id": cid,
                 "label": meta.get("label", humanize_channel(cid)),
                 "tier": meta.get("tier", "silent_tick"),
+                "email_enabled": bool(meta.get("email_enabled", True)),
                 "active_count": int(active_counts.get(cid, 0)),
                 "tick_count_7d": int(tick_counts.get(cid, 0)),
                 "muted_until": mute_rows.get(cid),
@@ -865,6 +866,7 @@ class AlertStorage:
                     "id": cid,
                     "label": row["label"],
                     "tier": row["tier"],
+                    "email_enabled": True,
                     "active_count": int(active_counts.get(cid, 0)),
                     "tick_count_7d": int(tick_counts.get(cid, 0)),
                     "muted_until": mute_rows.get(cid),

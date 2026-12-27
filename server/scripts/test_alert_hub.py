@@ -292,6 +292,152 @@ class FcmAndEngineTests(unittest.TestCase):
             finally:
                 app.storage.close()
 
+    def test_per_channel_email_disabled_suppresses_fallback_and_urgent_email(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, fcm, _, _ = self._make_app(tmp, mode="cutover_live")
+            try:
+                cfg, _ = app.routing.snapshot()
+                cfg["channels"]["infra-alerts"]["email_enabled"] = False
+                cfg["channels"]["sensors"]["email_enabled"] = False
+                cfg["channels"]["urgent"]["email_enabled"] = False
+                app.routing.apply_candidate(cfg)
+
+                now = 1_800_000_000
+                # 1) Channel with email_enabled=false skips fallback email on missed ACK
+                app.ingest_normalized(
+                    {
+                        "source": "nagios",
+                        "dedup_key": "nagios:server:disk-noemail",
+                        "state": "firing",
+                        "severity": "warning",
+                        "title": "Disk low",
+                        "host": "server",
+                        "check_name": "DISK",
+                        "address": "10.20.30.2",
+                        "output": "8% free",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now,
+                    },
+                    now=now,
+                )
+                app.process_due_timers(now=now + 60)
+                self.assertEqual(FakeSmtp.sent, [])
+
+                # 2) Flap-held channel with email_enabled=false pushes after hold, no fallback email
+                app.ingest_normalized(
+                    {
+                        "source": "nagios",
+                        "dedup_key": "nagios:hallway:temp-noemail",
+                        "state": "firing",
+                        "severity": "warning",
+                        "title": "Temp sensor offline",
+                        "host": "hallway",
+                        "check_name": "sensor",
+                        "address": "",
+                        "output": "No reading",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now,
+                    },
+                    now=now,
+                )
+                app.process_due_timers(now=now + 610)
+                app.process_due_timers(now=now + 700)
+                self.assertEqual(FakeSmtp.sent, [])
+
+                # 3) Urgent channel with email_enabled=false suppresses email but preserves SMS
+                app.ingest_normalized(
+                    {
+                        "source": "device_monitor",
+                        "dedup_key": "device:ev:noemail",
+                        "state": "firing",
+                        "severity": "critical",
+                        "title": "EV unplugged",
+                        "host": "garage",
+                        "check_name": "ev",
+                        "address": "",
+                        "output": "28% SOC",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now,
+                    },
+                    now=now,
+                )
+                app.process_due_timers(now=now + 60)
+                self.assertEqual(len(FakeSmtp.sent), 1)
+                self.assertEqual(FakeSmtp.sent[0][1], ["15550007600@vtext.com"])
+
+                # 4) Enabled channel (infra-warnings) still sends fallback email
+                FakeSmtp.sent.clear()
+                app.ingest_normalized(
+                    {
+                        "source": "graylog",
+                        "dedup_key": "graylog:auth:fail",
+                        "state": "firing",
+                        "severity": "warning",
+                        "title": "Auth spike",
+                        "host": "server",
+                        "check_name": "auth",
+                        "address": "",
+                        "output": "12 failures",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now,
+                    },
+                    now=now,
+                )
+                app.process_due_timers(now=now + 60)
+                self.assertEqual(len(FakeSmtp.sent), 1)
+                self.assertEqual(FakeSmtp.sent[0][1], ["e-test@example.invalid"])
+
+                # 5) Disabling email while ACK timer is already queued stops send at fire time
+                FakeSmtp.sent.clear()
+                app.ingest_normalized(
+                    {
+                        "source": "graylog",
+                        "dedup_key": "graylog:auth:fail2",
+                        "state": "firing",
+                        "severity": "warning",
+                        "title": "Auth spike 2",
+                        "host": "server",
+                        "check_name": "auth2",
+                        "address": "",
+                        "output": "15 failures",
+                        "kpis": [],
+                        "details": [],
+                        "deep_link_url": "",
+                        "html_body": "",
+                        "plain_body": "",
+                        "legacy_notified": True,
+                        "occurred_at": now + 100,
+                    },
+                    now=now + 100,
+                )
+                cfg2, _ = app.routing.snapshot()
+                cfg2["channels"]["infra-warnings"]["email_enabled"] = False
+                app.routing.apply_candidate(cfg2)
+                app.process_due_timers(now=now + 160)
+                self.assertEqual(FakeSmtp.sent, [])
+            finally:
+                app.storage.close()
+
     def test_flap_hold_4m_recovery_suppresses_push(self):
         with tempfile.TemporaryDirectory() as tmp:
             app, fcm, _, _ = self._make_app(tmp)
@@ -732,6 +878,48 @@ class HttpContractTests(unittest.TestCase):
             title="Movie Downloaded",
         )
         self.assertEqual(msg["message"]["data"]["group_mode"], "chat")
+
+    def test_channel_email_enabled_validation_and_admin_state(self):
+        import routing
+        cfg = {
+            "mode": "cutover_live",
+            "channels": {
+                "arr": {"label": "Arr", "tier": "silent_tick", "email_enabled": False},
+                "alert": {"label": "Alert", "tier": "urgent", "email_enabled": True},
+            },
+            "rules": [
+                {"id": "arr-rule", "sources": ["radarr"], "tier": "silent_tick", "channel": "arr", "recipients": ["primary_app"]},
+                {"id": "catch", "sources": ["*"], "tier": "silent_tick", "channel": "alert", "recipients": ["primary_app"]},
+            ],
+        }
+        norm, _, errs = routing.validate_config(cfg)
+        self.assertEqual(errs, [])
+        self.assertIs(norm["channels"]["arr"]["email_enabled"], False)
+        self.assertNotIn("email_enabled", norm["channels"]["alert"])
+
+        bad_cfg = {
+            **cfg,
+            "channels": {
+                "arr": {"label": "Arr", "tier": "silent_tick", "email_enabled": "no"},
+            },
+        }
+        _, _, bad_errs = routing.validate_config(bad_cfg)
+        self.assertTrue(any("email_enabled" in e for e in bad_errs))
+
+        admin_hdrs = {"X-Forwarded-Email": "admin@example.invalid"}
+        admin_mut = {**admin_hdrs, "X-Requested-With": "alert-hub-ui"}
+        st, _, state_raw = self._req("GET", "/api/admin/state", headers=admin_hdrs)
+        self.assertEqual(st, 200)
+        cur_routing = json.loads(state_raw)["routing"]
+        cur_routing["channels"]["infra-alerts"]["email_enabled"] = False
+        st, _, _ = self._req("PUT", "/api/admin/routing", cur_routing, headers=admin_mut)
+        self.assertEqual(st, 200)
+
+        st, _, state_raw2 = self._req("GET", "/api/admin/state", headers=admin_hdrs)
+        self.assertEqual(st, 200)
+        channels_by_id = {c["id"]: c for c in json.loads(state_raw2)["channels"]}
+        self.assertIs(channels_by_id["infra-alerts"]["email_enabled"], False)
+        self.assertIs(channels_by_id["urgent"]["email_enabled"], True)
 
 if __name__ == "__main__":
     unittest.main()

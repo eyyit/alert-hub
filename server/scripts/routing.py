@@ -70,6 +70,7 @@ class MatchResult:
     auto_clear_poll_sec: int
     recipients: tuple[str, ...]
     group_mode: str = "individual"
+    email_enabled: bool = True
 
 
 def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, list[str]]:
@@ -90,7 +91,7 @@ def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, l
     if not isinstance(fallback_email_enabled, bool):
         errors.append("fallback_email_enabled must be a boolean.")
 
-    channels_out: dict[str, dict[str, str]] = {}
+    channels_out: dict[str, dict[str, Any]] = {}
     raw_channels = raw_data.get("channels") or {}
     if not isinstance(raw_channels, dict):
         errors.append("channels must be a mapping when provided.")
@@ -114,10 +115,19 @@ def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, l
                     f"Must be one of: {', '.join(VALID_GROUP_MODES)}."
                 )
                 continue
+            ch_email_enabled = ch_meta.get("email_enabled", True)
+            if not isinstance(ch_email_enabled, bool):
+                errors.append(
+                    f"Channel '{ch_id}' has invalid email_enabled '{ch_email_enabled}'. "
+                    "Must be a boolean."
+                )
+                continue
             label = str(ch_meta.get("label") or humanize_channel(key)).strip()
-            entry: dict[str, str] = {"label": label[:64], "tier": ch_tier}
+            entry: dict[str, Any] = {"label": label[:64], "tier": ch_tier}
             if ch_group_mode != "individual":
                 entry["group_mode"] = ch_group_mode
+            if not ch_email_enabled:
+                entry["email_enabled"] = False
             channels_out[key] = entry
 
     raw_rules = raw_data.get("rules")
@@ -429,9 +439,16 @@ class RoutingEngine:
         with self._lock:
             return dict(self._config), self._raw_yaml
 
-    def channel_meta(self) -> dict[str, dict[str, str]]:
+    def channel_meta(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             return dict(self._config.get("channels", {}))
+
+    def channel_email_enabled(self, channel_id: str) -> bool:
+        with self._lock:
+            meta = (self._config.get("channels") or {}).get(channel_id)
+            if not isinstance(meta, dict):
+                return True
+            return bool(meta.get("email_enabled", True))
 
     def validate_candidate(
         self, candidate: str | dict[str, Any]
@@ -499,6 +516,7 @@ class RoutingEngine:
             meta = channels.get(channel_id)
             channel_label = meta["label"] if meta else humanize_channel(channel_id)
             group_mode = (meta or {}).get("group_mode", "individual")
+            email_enabled = bool((meta or {}).get("email_enabled", True))
             return MatchResult(
                 rule_id=rule["id"],
                 channel_id=channel_id,
@@ -508,6 +526,7 @@ class RoutingEngine:
                 auto_clear_poll_sec=int(rule.get("auto_clear_poll_sec", 0)),
                 recipients=tuple(rule.get("recipients") or ()),
                 group_mode=group_mode,
+                email_enabled=email_enabled,
             )
 
         meta = channels.get(source_slug)
@@ -520,4 +539,5 @@ class RoutingEngine:
             auto_clear_poll_sec=0,
             recipients=("primary_app",),
             group_mode=(meta or {}).get("group_mode", "individual"),
+            email_enabled=bool((meta or {}).get("email_enabled", True)),
         )
