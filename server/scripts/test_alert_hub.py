@@ -954,5 +954,104 @@ class HttpContractTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn(b'href="/api/v1/favicon.svg"', html_priv)
 
+    def test_mobile_config_gating_and_endpoints(self):
+        admin_hdrs = {"X-Forwarded-Email": "admin@example.invalid"}
+        admin_mut = {**admin_hdrs, "X-Requested-With": "alert-hub-ui"}
+
+        # Pair a device -> defaults to is_admin=False
+        _, _, d1 = self._req("POST", "/api/admin/pair-code", {}, headers=admin_mut)
+        code = json.loads(d1)["pairing_code"]
+        st, _, p1 = self._req("POST", "/api/v1/pair", {"pairing_code": code, "device_name": "Admin Pixel"})
+        self.assertEqual(st, 200)
+        pair_data = json.loads(p1)
+        dev_id = pair_data["device_id"]
+        auth_hdrs = {"Authorization": f"Bearer {pair_data['device_token']}"}
+
+        # Sync reports mobile_config_allowed=False initially
+        st, _, sync_raw = self._req("GET", "/api/v1/sync?since=0&limit=10", headers=auth_hdrs)
+        self.assertEqual(st, 200)
+        self.assertIs(json.loads(sync_raw)["mobile_config_allowed"], False)
+
+        # Master switch OFF -> 403
+        st, _, err_raw = self._req("GET", "/api/v1/config", headers=auth_hdrs)
+        self.assertEqual(st, 403)
+        self.assertIn("disabled", json.loads(err_raw)["error"].lower())
+
+        # Enable master switch via web admin, but device is_admin still False -> 403
+        _, _, state_raw = self._req("GET", "/api/admin/state", headers=admin_hdrs)
+        cur_routing = json.loads(state_raw)["routing"]
+        self.assertIs(cur_routing["mobile_config_enabled"], False)
+        cur_routing["mobile_config_enabled"] = True
+        st, _, _ = self._req("PUT", "/api/admin/routing", cur_routing, headers=admin_mut)
+        self.assertEqual(st, 200)
+
+        st, _, err_raw2 = self._req("GET", "/api/v1/config", headers=auth_hdrs)
+        self.assertEqual(st, 403)
+        self.assertIn("mobile admin", json.loads(err_raw2)["error"].lower())
+
+        # Enable per-device Mobile Admin -> both switches ON
+        st, _, adm_raw = self._req(
+            "POST", f"/api/admin/devices/{dev_id}/admin", {"is_admin": True}, headers=admin_mut
+        )
+        self.assertEqual(st, 200)
+        self.assertIs(json.loads(adm_raw)["is_admin"], True)
+
+        # Sync now reports mobile_config_allowed=True
+        st, _, sync_raw2 = self._req("GET", "/api/v1/sync?since=0&limit=10", headers=auth_hdrs)
+        self.assertEqual(st, 200)
+        self.assertIs(json.loads(sync_raw2)["mobile_config_allowed"], True)
+
+        # GET /api/v1/config succeeds
+        st, _, cfg_raw = self._req("GET", "/api/v1/config", headers=auth_hdrs)
+        self.assertEqual(st, 200)
+        cfg_data = json.loads(cfg_raw)
+        self.assertTrue(cfg_data["ok"])
+        self.assertIn("routing", cfg_data)
+        self.assertIn("channels", cfg_data)
+
+        # PUT /api/v1/config updates routing, creates .bak, and preserves mobile_config_enabled=True
+        edited = cfg_data["routing"]
+        edited["receipt_ack_timeout_sec"] = 90
+        edited["mobile_config_enabled"] = False  # mobile cannot flip master switch
+        st, _, put_raw = self._req("PUT", "/api/v1/config", edited, headers=auth_hdrs)
+        self.assertEqual(st, 200)
+        put_data = json.loads(put_raw)
+        self.assertEqual(put_data["routing"]["receipt_ack_timeout_sec"], 90)
+        self.assertIs(put_data["routing"]["mobile_config_enabled"], True)
+        self.assertTrue(self.app.routing.routing_path.with_suffix(".yaml.bak").is_file())
+
+        # POST /api/v1/config/validate & /api/v1/config/test
+        st, _, val_raw = self._req("POST", "/api/v1/config/validate", edited, headers=auth_hdrs)
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(val_raw)["valid"])
+
+        st, _, test_raw = self._req(
+            "POST",
+            "/api/v1/config/test",
+            {"routing": edited, "event": {"source": "nagios", "state": "firing", "severity": "warning", "title": "Test"}},
+            headers=auth_hdrs,
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(len(json.loads(test_raw)["matches"]), 1)
+
+        # POST /api/v1/channels/<id>/mute and /api/v1/test-push
+        st, _, mute_raw = self._req(
+            "POST", "/api/v1/channels/infra-alerts/mute", {"minutes": 30}, headers=auth_hdrs
+        )
+        self.assertEqual(st, 200)
+        self.assertGreater(json.loads(mute_raw)["muted_until"], 0)
+
+        st, _, tp_raw = self._req("POST", "/api/v1/test-push", {"kind": "silent_tick"}, headers=auth_hdrs)
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(tp_raw)["ok"])
+
+        # Disabling device admin revokes access immediately
+        st, _, _ = self._req(
+            "POST", f"/api/admin/devices/{dev_id}/admin", {"is_admin": False}, headers=admin_mut
+        )
+        self.assertEqual(st, 200)
+        st, _, _ = self._req("GET", "/api/v1/config", headers=auth_hdrs)
+        self.assertEqual(st, 403)
+
 if __name__ == "__main__":
     unittest.main()

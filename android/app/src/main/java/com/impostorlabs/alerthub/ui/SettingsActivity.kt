@@ -13,6 +13,8 @@ import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -117,7 +119,47 @@ class SettingsActivity : AppCompatActivity(), PairDialogFragment.Listener {
         binding.btnRepair.setOnClickListener {
             PairDialogFragment().show(supportFragmentManager, PairDialogFragment.TAG)
         }
+        binding.btnHubConfig.setOnClickListener { authenticateAndOpenHubConfig() }
         binding.btnOpenWebConfig.setOnClickListener { openWebRoutingConfig() }
+    }
+
+    private fun authenticateAndOpenHubConfig() {
+        if (!prefs.isPaired()) {
+            Toast.makeText(this, "Pair this device first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val bm = BiometricManager.from(this)
+        if (bm.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            startActivity(Intent(this, HubConfigActivity::class.java))
+            return
+        }
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    startActivity(Intent(this@SettingsActivity, HubConfigActivity::class.java))
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                    ) {
+                        Toast.makeText(this@SettingsActivity, errString, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(getString(R.string.biometric_title))
+            .setSubtitle(getString(R.string.biometric_subtitle))
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
     }
 
     private fun refreshResilienceStatus() {

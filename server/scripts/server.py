@@ -775,6 +775,89 @@ def make_handler(app: AlertHubApp):
                 return None
             return device
 
+        def _require_mobile_admin(self) -> dict[str, Any] | None:
+            device = self._require_bearer_device()
+            if device is None:
+                return None
+            if not app.routing.mobile_config_enabled:
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {
+                        "ok": False,
+                        "error": "Mobile configuration is disabled. Enable it in the Alert Hub web UI.",
+                    },
+                )
+                return None
+            if not device.get("is_admin"):
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {
+                        "ok": False,
+                        "error": "Mobile Admin is not enabled for this device. Enable it in the Alert Hub web UI.",
+                    },
+                )
+                return None
+            return device
+
+        def _send_test_push_kind(self, kind: str) -> None:
+            now_ts = int(time.time())
+            templates = {
+                "urgent": {
+                    "source": "app",
+                    "dedup_key": "test:alerthub:sample",
+                    "state": "firing",
+                    "severity": "critical",
+                    "title": "Test Urgent Alert - Sample Critical",
+                    "host": "srv-01.example.com",
+                    "output": "Sample urgent high-priority test push from Alert Hub.",
+                    "kpis": [{"label": "LEVEL", "value": "CRIT", "sub": "sample"}],
+                    "deep_link_url": f"{app.config.public_url}/status",
+                    "occurred_at": now_ts,
+                },
+                "active_autoclear": {
+                    "source": "nagios",
+                    "dedup_key": "test:alerthub:sample",
+                    "state": "firing",
+                    "severity": "warning",
+                    "title": "Test Auto-Clear Alert - Sample Check",
+                    "host": "srv-01.example.com",
+                    "check_name": "TEST_CHECK",
+                    "output": "Sample warning alert. Send 'cancel' to verify auto-clear.",
+                    "kpis": [{"label": "STATE", "value": "WARNING", "sub": "test"}],
+                    "deep_link_url": f"{app.config.public_url}/status",
+                    "occurred_at": now_ts,
+                },
+                "cancel": {
+                    "source": "nagios",
+                    "dedup_key": "test:alerthub:sample",
+                    "state": "resolved",
+                    "severity": "recovery",
+                    "title": "Test Recovery - Sample Check OK",
+                    "host": "srv-01.example.com",
+                    "check_name": "TEST_CHECK",
+                    "output": "Sample recovery event clearing test notification.",
+                    "deep_link_url": f"{app.config.public_url}/status",
+                    "occurred_at": now_ts,
+                },
+                "silent_tick": {
+                    "source": "media",
+                    "state": "tick",
+                    "severity": "info",
+                    "title": "Test Silent Tick - Sample Event",
+                    "host": "media-01.example.com",
+                    "output": "Sample silent tick stored without waking the phone.",
+                    "deep_link_url": f"{app.config.public_url}/status",
+                    "occurred_at": now_ts,
+                },
+            }
+            sample = templates.get(kind)
+            if sample is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": f"Unknown kind '{kind}'."})
+                return
+            normalized, _ = normalize_event_payload(sample, now=now_ts)
+            res = app.ingest_normalized(normalized, now=now_ts)
+            self._send_json(HTTPStatus.OK, res)
+
         def _require_admin(self, *, mutating: bool = False) -> str | None:
             email = (
                 self.headers.get("X-Forwarded-Email")
@@ -925,7 +1008,32 @@ def make_handler(app: AlertHubApp):
                         "ok": True,
                         "server_time": int(time.time()),
                         "firebase_config": app.fcm.get_client_config(),
+                        "mobile_config_allowed": bool(
+                            app.routing.mobile_config_enabled and device.get("is_admin")
+                        ),
                         **payload,
+                    },
+                )
+                return
+
+            if path == "/api/v1/config":
+                if self._require_mobile_admin() is None:
+                    return
+                routing_cfg, routing_yaml = app.routing.snapshot()
+                sync = app.storage.sync_payload(app.routing.channel_meta(), since=0, limit=1)
+                recipients = summarize_recipients_masked(app.emailer.load_recipients())
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "server_time": int(time.time()),
+                        "mode": app.routing.mode,
+                        "routing": routing_cfg,
+                        "routing_yaml": routing_yaml,
+                        "channels": sync["channels"],
+                        "recipients": recipients,
+                        "fcm_configured": app.fcm.is_configured(),
+                        "tasks_api_configured": app.tasks.is_configured(),
                     },
                 )
                 return
@@ -1152,6 +1260,123 @@ def make_handler(app: AlertHubApp):
                 self._send_json(HTTPStatus.OK, res)
                 return
 
+            if path == "/api/v1/config/validate":
+                if self._require_mobile_admin() is None:
+                    return
+                body, err, code = self._read_body_json()
+                if err or body is None:
+                    self._send_json(code, {"ok": False, "error": err})
+                    return
+                candidate = body["yaml"] if isinstance(body.get("yaml"), str) else body
+                norm, norm_yaml, diff, errors = app.routing.validate_candidate(candidate)
+                if errors:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"valid": False, "errors": errors})
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "valid": True,
+                        "diff": diff,
+                        "normalized_yaml": norm_yaml,
+                        "routing": norm,
+                    },
+                )
+                return
+
+            if path == "/api/v1/config/test":
+                if self._require_mobile_admin() is None:
+                    return
+                body, err, code = self._read_body_json()
+                if err or body is None:
+                    self._send_json(code, {"ok": False, "error": err})
+                    return
+                candidate_cfg = None
+                if "yaml" in body and isinstance(body["yaml"], str):
+                    norm, _, _, errors = app.routing.validate_candidate(body["yaml"])
+                    if errors:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "errors": errors})
+                        return
+                    candidate_cfg = norm
+                elif "routing" in body and isinstance(body["routing"], dict):
+                    norm, _, _, errors = app.routing.validate_candidate(body["routing"])
+                    if errors:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "errors": errors})
+                        return
+                    candidate_cfg = norm
+                if isinstance(body.get("event"), dict):
+                    samples = [body["event"]]
+                else:
+                    samples = app.storage.list_recent_events(25)
+                results = []
+                for evt in samples:
+                    match = app.routing.match(evt, candidate_config=candidate_cfg)
+                    results.append(
+                        {
+                            "title": evt.get("title", ""),
+                            "source": evt.get("source", ""),
+                            "state": evt.get("state", "firing"),
+                            "severity": evt.get("severity", "warning"),
+                            "rule_id": match.rule_id,
+                            "channel_id": match.channel_id,
+                            "channel_label": match.channel_label,
+                            "tier": match.tier,
+                            "flap_hold_sec": match.flap_hold_sec,
+                            "auto_clear_poll_sec": match.auto_clear_poll_sec,
+                            "recipients": list(match.recipients),
+                        }
+                    )
+                self._send_json(HTTPStatus.OK, {"ok": True, "matches": results})
+                return
+
+            if path == "/api/v1/test-push":
+                device = self._require_mobile_admin()
+                if device is None:
+                    return
+                body, err, code = self._read_body_json()
+                if err or body is None:
+                    self._send_json(code, {"ok": False, "error": err})
+                    return
+                kind = str(body.get("kind") or "active_autoclear").strip().lower()
+                app.storage.log_delivery(
+                    "audit",
+                    "mobile_test_push",
+                    recipient_key=device["device_id"],
+                    detail=f"kind={kind} device={device['device_name']}",
+                )
+                self._send_test_push_kind(kind)
+                return
+
+            m_mob_mute = _match_route(path, r"/api/v1/channels/([^/]+)/mute")
+            if m_mob_mute:
+                device = self._require_mobile_admin()
+                if device is None:
+                    return
+                body, err, code = self._read_body_json()
+                if err or body is None:
+                    self._send_json(code, {"ok": False, "error": err})
+                    return
+                channel_id = urllib.parse.unquote(m_mob_mute.group(1)).strip().lower()
+                try:
+                    minutes = int(body.get("minutes", 60))
+                except (TypeError, ValueError):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid minutes."})
+                    return
+                minutes = max(0, min(10080, minutes))
+                muted_until = app.storage.set_mute(
+                    "channel", channel_id, minutes, reason=f"mobile_admin:{device['device_id']}"
+                )
+                app.storage.log_delivery(
+                    "audit",
+                    "mobile_channel_mute",
+                    recipient_key=device["device_id"],
+                    detail=f"channel={channel_id} minutes={minutes}",
+                )
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "channel_id": channel_id, "muted_until": muted_until},
+                )
+                return
+
             if path == "/api/admin/routing/validate":
                 if self._require_admin(mutating=True) is None:
                     return
@@ -1253,6 +1478,37 @@ def make_handler(app: AlertHubApp):
                 self._send_json(HTTPStatus.OK, {"ok": True, "device_id": device_id, "revoked": True})
                 return
 
+            if path.startswith("/api/admin/devices/") and path.endswith("/admin"):
+                admin_email = self._require_admin(mutating=True)
+                if admin_email is None:
+                    return
+                device_id = urllib.parse.unquote(
+                    path[len("/api/admin/devices/") : -len("/admin")]
+                ).strip()
+                if not device_id or "/" in device_id:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid device_id."})
+                    return
+                body, err, code = self._read_body_json()
+                if err or body is None:
+                    self._send_json(code, {"ok": False, "error": err})
+                    return
+                raw_admin = body.get("is_admin")
+                if not isinstance(raw_admin, bool):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "is_admin must be a boolean."})
+                    return
+                updated = app.storage.set_device_admin(device_id, raw_admin)
+                if not updated:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Device not found."})
+                    return
+                app.storage.log_delivery(
+                    "audit",
+                    "device_admin_updated",
+                    recipient_key=device_id,
+                    detail=f"is_admin={raw_admin} by={admin_email}",
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, "device_id": device_id, "is_admin": raw_admin})
+                return
+
             if path == "/api/admin/test-push":
                 if self._require_admin(mutating=True) is None:
                     return
@@ -1261,63 +1517,7 @@ def make_handler(app: AlertHubApp):
                     self._send_json(code, {"ok": False, "error": err})
                     return
                 kind = str(body.get("kind") or "active_autoclear").strip().lower()
-                now_ts = int(time.time())
-                templates = {
-                    "urgent": {
-                        "source": "app",
-                        "dedup_key": "test:alerthub:sample",
-                        "state": "firing",
-                        "severity": "critical",
-                        "title": "Test Urgent Alert - Sample Critical",
-                        "host": "srv-01.example.com",
-                        "output": "Sample urgent high-priority test push from Alert Hub.",
-                        "kpis": [{"label": "LEVEL", "value": "CRIT", "sub": "sample"}],
-                        "deep_link_url": f"{app.config.public_url}/status",
-                        "occurred_at": now_ts,
-                    },
-                    "active_autoclear": {
-                        "source": "nagios",
-                        "dedup_key": "test:alerthub:sample",
-                        "state": "firing",
-                        "severity": "warning",
-                        "title": "Test Auto-Clear Alert - Sample Check",
-                        "host": "srv-01.example.com",
-                        "check_name": "TEST_CHECK",
-                        "output": "Sample warning alert. Send 'cancel' to verify auto-clear.",
-                        "kpis": [{"label": "STATE", "value": "WARNING", "sub": "test"}],
-                        "deep_link_url": f"{app.config.public_url}/status",
-                        "occurred_at": now_ts,
-                    },
-                    "cancel": {
-                        "source": "nagios",
-                        "dedup_key": "test:alerthub:sample",
-                        "state": "resolved",
-                        "severity": "recovery",
-                        "title": "Test Recovery - Sample Check OK",
-                        "host": "srv-01.example.com",
-                        "check_name": "TEST_CHECK",
-                        "output": "Sample recovery event clearing test notification.",
-                        "deep_link_url": f"{app.config.public_url}/status",
-                        "occurred_at": now_ts,
-                    },
-                    "silent_tick": {
-                        "source": "media",
-                        "state": "tick",
-                        "severity": "info",
-                        "title": "Test Silent Tick - Sample Event",
-                        "host": "media-01.example.com",
-                        "output": "Sample silent tick stored without waking the phone.",
-                        "deep_link_url": f"{app.config.public_url}/status",
-                        "occurred_at": now_ts,
-                    },
-                }
-                sample = templates.get(kind)
-                if sample is None:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": f"Unknown kind '{kind}'."})
-                    return
-                normalized, _ = normalize_event_payload(sample, now=now_ts)
-                res = app.ingest_normalized(normalized, now=now_ts)
-                self._send_json(HTTPStatus.OK, res)
+                self._send_test_push_kind(kind)
                 return
 
             m_mute = _match_route(path, r"/api/admin/channels/([^/]+)/mute")
@@ -1346,6 +1546,54 @@ def make_handler(app: AlertHubApp):
 
         def do_PUT(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
+            if parsed.path == "/api/v1/config":
+                device = self._require_mobile_admin()
+                if device is None:
+                    return
+                body, err, code = self._read_body_json()
+                if err or body is None:
+                    self._send_json(code, {"ok": False, "error": err})
+                    return
+                candidate: Any = body["yaml"] if isinstance(body.get("yaml"), str) else dict(body)
+                if isinstance(candidate, dict):
+                    # Master switch is strictly web-controlled; preserve server value.
+                    candidate["mobile_config_enabled"] = app.routing.mobile_config_enabled
+                norm, norm_yaml, diff, errors = app.routing.validate_candidate(candidate)
+                if errors or norm is None or norm_yaml is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "errors": errors})
+                    return
+                if norm.get("mobile_config_enabled") != app.routing.mobile_config_enabled:
+                    norm["mobile_config_enabled"] = app.routing.mobile_config_enabled
+                    norm, norm_yaml, diff, errors = app.routing.validate_candidate(norm)
+                    if errors or norm is None or norm_yaml is None:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "errors": errors})
+                        return
+                try:
+                    saved_cfg, saved_yaml, saved_diff = app.routing.apply_candidate(norm_yaml, backup=True)
+                except (OSError, ValueError) as exc:
+                    self._send_json(
+                        HTTPStatus.INTERNAL_SERVER_ERROR,
+                        {"ok": False, "error": f"Failed to write routing.yaml: {exc}"},
+                    )
+                    return
+                app.storage.log_delivery(
+                    "audit",
+                    "mobile_config_saved",
+                    recipient_key=device["device_id"],
+                    detail=f"device={device['device_name']} mode={saved_cfg['mode']}",
+                )
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "mode": saved_cfg["mode"],
+                        "routing": saved_cfg,
+                        "routing_yaml": saved_yaml,
+                        "diff": saved_diff,
+                    },
+                )
+                return
+
             if parsed.path == "/api/admin/routing":
                 if self._require_admin(mutating=True) is None:
                     return

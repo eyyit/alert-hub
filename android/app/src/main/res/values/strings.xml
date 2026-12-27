@@ -63,7 +63,25 @@
     <string name="label_watchdog">Dead-Man Server Check</string>
     <string name="watchdog_cadence">Every 15 min</string>
     <string name="btn_repair">Re-pair / Server URL</string>
-    <string name="btn_open_web_config">Open Web Routing Config</string>
+    <string name="btn_hub_config">Hub Configuration</string>
+    <string name="btn_open_web_config">Open Web Config (Browser)</string>
+
+    <!-- Hub Configuration screen -->
+    <string name="hub_config_title">Hub Configuration</string>
+    <string name="tab_global_channels">Global &amp; Channels</string>
+    <string name="tab_rules">Rules (%1$d)</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_add_rule">+ Add Rule</string>
+    <string name="btn_send_test_push">Send Test Push</string>
+    <string name="btn_test_rules">Test Rules Against Recent Events</string>
+    <string name="section_global_policy">GLOBAL POLICY</string>
+    <string name="section_channels_delivery">CHANNELS &amp; DELIVERY</string>
+    <string name="label_delivery_mode">Delivery Mode</string>
+    <string name="label_ack_timeout">Receipt ACK Timeout (sec)</string>
+    <string name="label_fallback_email">Fallback email on ACK timeout</string>
+    <string name="label_first_match_wins">First match wins</string>
+    <string name="biometric_title">Unlock Hub Configuration</string>
+    <string name="biometric_subtitle">Verify your identity to edit Alert Hub routing</string>
 
     <!-- Pair dialog -->
     <string name="pair_dialog_title">Pair with Alert Hub</string>

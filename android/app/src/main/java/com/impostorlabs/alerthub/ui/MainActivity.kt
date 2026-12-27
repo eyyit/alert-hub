@@ -260,6 +260,7 @@ class MainActivity : AppCompatActivity(),
                         }
                         prefs.lastSyncAt = now
                         prefs.hubUnreachable = false
+                        prefs.mobileConfigAllowed = data.mobileConfigAllowed
                         if (data.firebaseConfig != null && data.firebaseConfig.isValid()) {
                             val prev = prefs.getFirebaseConfig()
                             if (prev != data.firebaseConfig || prefs.fcmToken.isBlank()) {

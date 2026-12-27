@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS devices (
     created_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
     last_ack_latency_ms INTEGER,
+    is_admin INTEGER NOT NULL DEFAULT 0,
     revoked_at INTEGER
 );
 
@@ -219,6 +220,14 @@ class AlertStorage:
             self._conn.execute("PRAGMA foreign_keys=ON;")
             self._conn.execute("PRAGMA busy_timeout=5000;")
             self._conn.executescript(SCHEMA_SQL)
+            dev_cols = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(devices)").fetchall()
+            }
+            if "is_admin" not in dev_cols:
+                self._conn.execute(
+                    "ALTER TABLE devices ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0"
+                )
 
     def close(self) -> None:
         with self._lock:
@@ -544,7 +553,9 @@ class AlertStorage:
                 "UPDATE devices SET last_seen_at=? WHERE device_id=?",
                 (ts, matched_row["device_id"]),
             )
-            return dict(matched_row)
+            result = dict(matched_row)
+            result["is_admin"] = bool(result.get("is_admin"))
+            return result
 
     def update_device_fcm(
         self,
@@ -597,6 +608,14 @@ class AlertStorage:
             )
             return cur.rowcount > 0
 
+    def set_device_admin(self, device_id: str, is_admin: bool) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE devices SET is_admin=? WHERE device_id=? AND revoked_at IS NULL",
+                (1 if is_admin else 0, device_id),
+            )
+            return cur.rowcount > 0
+
     def list_devices(self, *, active_only: bool = False) -> list[dict[str, Any]]:
         query = "SELECT * FROM devices"
         if active_only:
@@ -627,6 +646,7 @@ class AlertStorage:
                     "last_seen_at": row["last_seen_at"],
                     "online": (now - int(row["last_seen_at"] or 0)) <= 900,
                     "last_ack_latency_ms": row["last_ack_latency_ms"],
+                    "is_admin": bool(row["is_admin"]),
                     "revoked_at": row["revoked_at"],
                 }
             )

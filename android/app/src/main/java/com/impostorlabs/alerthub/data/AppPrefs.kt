@@ -86,6 +86,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_POST_SILENT_TICKS, false)
         set(value) = prefs.edit().putBoolean(KEY_POST_SILENT_TICKS, value).apply()
 
+    var mobileConfigAllowed: Boolean
+        get() = prefs.getBoolean(KEY_MOBILE_CONFIG_ALLOWED, false)
+        set(value) = prefs.edit().putBoolean(KEY_MOBILE_CONFIG_ALLOWED, value).apply()
+
     fun isPaired(): Boolean {
         return deviceToken.isNotBlank() && serverUrl.isNotBlank()
     }
@@ -146,6 +150,7 @@ class AppPrefs(context: Context) {
             .remove(KEY_FB_APP_ID)
             .remove(KEY_FB_API_KEY)
             .remove(KEY_FB_SENDER_ID)
+            .remove(KEY_MOBILE_CONFIG_ALLOWED)
             .apply()
     }
 
@@ -211,6 +216,7 @@ class AppPrefs(context: Context) {
         private const val KEY_SWIPE_LEFT_ACTION = "swipe_left_action"
         private const val KEY_SNOOZED_EXPANDED = "snoozed_section_expanded"
         private const val KEY_POST_SILENT_TICKS = "post_silent_ticks"
+        private const val KEY_MOBILE_CONFIG_ALLOWED = "mobile_config_allowed"
         private const val KEY_FB_PROJECT_ID = "fb_project_id"
         private const val KEY_FB_APP_ID = "fb_app_id"
         private const val KEY_FB_API_KEY = "fb_api_key"

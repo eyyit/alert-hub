@@ -98,10 +98,91 @@ data class SyncResponse(
     val ok: Boolean,
     val serverTime: Long,
     val firebaseConfig: FirebaseConfig?,
+    val mobileConfigAllowed: Boolean = false,
     val channels: List<AlertChannel>,
     val active: List<AlertEvent>,
     val snoozed: List<AlertEvent>,
     val ticks: List<AlertEvent>
+)
+
+data class ChannelConfig(
+    val id: String,
+    val label: String,
+    val tier: String,
+    val groupMode: String = "individual",
+    val emailEnabled: Boolean = true
+)
+
+data class RoutingRule(
+    val id: String,
+    val description: String = "",
+    val enabled: Boolean = true,
+    val sources: List<String> = emptyList(),
+    val pattern: String = "",
+    val states: List<String> = emptyList(),
+    val severities: List<String> = emptyList(),
+    val tier: String = "active_warning",
+    val channel: String = "{source}",
+    val flapHoldSec: Int = 0,
+    val autoClearPollSec: Int = 0,
+    val recipients: List<String> = emptyList()
+)
+
+data class RoutingConfig(
+    val mode: String = "parallel_shadow",
+    val receiptAckTimeoutSec: Int = 45,
+    val fallbackEmailEnabled: Boolean = true,
+    val mobileConfigEnabled: Boolean = false,
+    val channels: MutableMap<String, ChannelConfig> = linkedMapOf(),
+    val rules: MutableList<RoutingRule> = mutableListOf()
+)
+
+data class RecipientSummary(
+    val key: String,
+    val kind: String,
+    val label: String,
+    val targetMasked: String
+)
+
+data class HubConfigResponse(
+    val ok: Boolean,
+    val serverTime: Long,
+    val mode: String,
+    val routing: RoutingConfig,
+    val channels: List<AlertChannel>,
+    val recipients: List<RecipientSummary>,
+    val fcmConfigured: Boolean,
+    val tasksApiConfigured: Boolean
+)
+
+data class ConfigSaveResponse(
+    val ok: Boolean,
+    val mode: String,
+    val routing: RoutingConfig,
+    val diff: String
+)
+
+data class RuleMatchResult(
+    val title: String,
+    val source: String,
+    val ruleId: String,
+    val channelId: String,
+    val tier: String,
+    val flapHoldSec: Int,
+    val autoClearPollSec: Int
+)
+
+data class MuteChannelResponse(
+    val ok: Boolean,
+    val channelId: String,
+    val mutedUntil: Long
+)
+
+data class TestPushResponse(
+    val ok: Boolean,
+    val disposition: String,
+    val channelId: String,
+    val tier: String
 )
 
 data class ActionResponse(

@@ -125,4 +125,65 @@ class HubApiClientTest {
     fun encodesPathSegmentsSafely() {
         assertEquals("evt%2F123%20a", HubApiClient.encodePathSegment("evt/123 a"))
     }
+
+    @Test
+    fun parsesAndSerializesHubConfigRoundTrip() {
+        val json = """
+            {
+              "ok": true,
+              "server_time": 1766500200,
+              "mode": "cutover_live",
+              "fcm_configured": true,
+              "tasks_api_configured": false,
+              "routing": {
+                "mode": "cutover_live",
+                "receipt_ack_timeout_sec": 60,
+                "fallback_email_enabled": true,
+                "mobile_config_enabled": true,
+                "channels": {
+                  "media": {"label": "Media", "tier": "silent_tick", "group_mode": "chat", "email_enabled": false},
+                  "urgent": {"label": "Urgent", "tier": "urgent"}
+                },
+                "rules": [
+                  {
+                    "id": "nagios-crit",
+                    "description": "Critical alerts",
+                    "enabled": true,
+                    "sources": ["nagios"],
+                    "pattern": "CRITICAL",
+                    "states": ["firing"],
+                    "severities": ["critical"],
+                    "tier": "urgent",
+                    "channel": "urgent",
+                    "flap_hold_sec": 30,
+                    "auto_clear_poll_sec": 0,
+                    "recipients": ["primary_app"]
+                  }
+                ]
+              },
+              "channels": [
+                {"id": "media", "label": "Media", "tier": "silent_tick", "active_count": 0, "tick_count_7d": 12, "muted_until": null}
+              ],
+              "recipients": [
+                {"key": "primary_app", "kind": "app", "label": "App", "target_masked": "Android App (FCM)"}
+              ]
+            }
+        """.trimIndent()
+        val cfgResp = HubApiClient.parseHubConfigResponse(json)
+        assertTrue(cfgResp.ok)
+        assertEquals("cutover_live", cfgResp.routing.mode)
+        assertEquals(60, cfgResp.routing.receiptAckTimeoutSec)
+        assertEquals(true, cfgResp.routing.mobileConfigEnabled)
+        assertEquals("chat", cfgResp.routing.channels["media"]?.groupMode)
+        assertEquals(false, cfgResp.routing.channels["media"]?.emailEnabled)
+        assertEquals(1, cfgResp.routing.rules.size)
+        assertEquals("nagios-crit", cfgResp.routing.rules[0].id)
+
+        val serialized = HubApiClient.serializeRoutingConfig(cfgResp.routing)
+        val reparsed = HubApiClient.parseRoutingConfig(serialized)
+        assertEquals(cfgResp.routing.mode, reparsed.mode)
+        assertEquals(cfgResp.routing.receiptAckTimeoutSec, reparsed.receiptAckTimeoutSec)
+        assertEquals(cfgResp.routing.channels["media"], reparsed.channels["media"])
+        assertEquals(cfgResp.routing.rules, reparsed.rules)
+    }
 }

@@ -91,6 +91,10 @@ def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, l
     if not isinstance(fallback_email_enabled, bool):
         errors.append("fallback_email_enabled must be a boolean.")
 
+    mobile_config_enabled = raw_data.get("mobile_config_enabled", False)
+    if not isinstance(mobile_config_enabled, bool):
+        errors.append("mobile_config_enabled must be a boolean.")
+
     channels_out: dict[str, dict[str, Any]] = {}
     raw_channels = raw_data.get("channels") or {}
     if not isinstance(raw_channels, dict):
@@ -265,6 +269,7 @@ def validate_config(raw_data: Any) -> tuple[dict[str, Any] | None, str | None, l
         "mode": mode,
         "receipt_ack_timeout_sec": ack_timeout,
         "fallback_email_enabled": fallback_email_enabled,
+        "mobile_config_enabled": mobile_config_enabled,
         "channels": channels_out,
         "rules": rules_out,
     }
@@ -435,6 +440,11 @@ class RoutingEngine:
         with self._lock:
             return bool(self._config.get("fallback_email_enabled", True))
 
+    @property
+    def mobile_config_enabled(self) -> bool:
+        with self._lock:
+            return bool(self._config.get("mobile_config_enabled", False))
+
     def snapshot(self) -> tuple[dict[str, Any], str]:
         with self._lock:
             return dict(self._config), self._raw_yaml
@@ -464,11 +474,17 @@ class RoutingEngine:
         return norm, norm_yaml, diff, []
 
     def apply_candidate(
-        self, candidate: str | dict[str, Any]
+        self, candidate: str | dict[str, Any], *, backup: bool = False
     ) -> tuple[dict[str, Any], str, str]:
         norm, norm_yaml, diff, errors = self.validate_candidate(candidate)
         if errors or norm is None or norm_yaml is None:
             raise ValueError("; ".join(errors))
+        if backup and self.routing_path.is_file():
+            try:
+                prev_yaml = self.routing_path.read_text(encoding="utf-8")
+                atomic_write_yaml(self.routing_path.with_suffix(".yaml.bak"), prev_yaml)
+            except OSError:
+                pass
         atomic_write_yaml(self.routing_path, norm_yaml)
         with self._lock:
             self._config = norm

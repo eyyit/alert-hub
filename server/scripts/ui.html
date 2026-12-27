@@ -320,6 +320,10 @@
         <input id="cfg-fallback-email" type="checkbox" onchange="syncDraftMeta()">
         Enable Option E fallback email when phone ACK times out (master switch)
       </label>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:8px;">
+        <input id="cfg-mobile-config" type="checkbox" onchange="syncDraftMeta()">
+        Allow mobile app configuration changes (paired devices must also have Mobile Admin enabled in Status)
+      </label>
     </div>
 
     <div class="card">
@@ -439,7 +443,9 @@
               <th>Unrestricted</th>
               <th>Power Save</th>
               <th>ACK Latency</th>
+              <th>Mobile Admin</th>
               <th>Last Seen</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="devices-tbody"></tbody>
@@ -683,6 +689,7 @@ function renderConfig() {
   document.getElementById("cfg-mode").value = draftConfig.mode || "parallel_shadow";
   document.getElementById("cfg-ack-timeout").value = draftConfig.receipt_ack_timeout_sec || 45;
   document.getElementById("cfg-fallback-email").checked = draftConfig.fallback_email_enabled !== false;
+  document.getElementById("cfg-mobile-config").checked = draftConfig.mobile_config_enabled === true;
 
   const chMap = draftConfig.channels || {};
   const chTbody = document.getElementById("cfg-channels-tbody");
@@ -815,10 +822,16 @@ function renderStatus() {
           <td>${d.unrestricted_battery === true ? '<span class="pill pill-ok">Yes</span>' : d.unrestricted_battery === false ? '<span class="pill pill-warn">No</span>' : "-"}</td>
           <td>${d.power_save_mode === true ? '<span class="pill pill-warn">On</span>' : d.power_save_mode === false ? '<span class="pill pill-ok">Off</span>' : "-"}</td>
           <td class="mono">${d.last_ack_latency_ms != null ? esc(d.last_ack_latency_ms) + " ms" : "-"}</td>
+          <td>
+            <button class="btn-sm" onclick="toggleDeviceAdmin('${esc(d.device_id)}', ${d.is_admin ? "false" : "true"})" style="${d.is_admin ? "border-color:var(--green);color:var(--green);" : ""}">
+              ${d.is_admin ? "Admin (On)" : "Read-Only"}
+            </button>
+          </td>
           <td class="mono" style="font-size:12px;">${esc(fmt12h(d.last_seen_at))}</td>
+          <td><button class="btn-sm" onclick="revokeDevice('${esc(d.device_id)}', '${esc(d.device_name)}')">Revoke</button></td>
         </tr>
       `).join("")
-    : '<tr><td colspan="7" class="muted">No Android devices paired yet.</td></tr>';
+    : '<tr><td colspan="9" class="muted">No Android devices paired yet.</td></tr>';
 
   document.getElementById("events-tbody").innerHTML = (appState.recent_events || []).length
     ? appState.recent_events.map(e => `
@@ -839,6 +852,7 @@ function syncDraftMeta() {
   draftConfig.mode = document.getElementById("cfg-mode").value;
   draftConfig.receipt_ack_timeout_sec = Number(document.getElementById("cfg-ack-timeout").value || 45);
   draftConfig.fallback_email_enabled = document.getElementById("cfg-fallback-email").checked;
+  draftConfig.mobile_config_enabled = document.getElementById("cfg-mobile-config").checked;
   renderConfig();
 }
 
@@ -1170,6 +1184,35 @@ async function sendTestPush(kind) {
     await loadState();
   } catch (err) {
     toast("Test push failed: " + err.message, true);
+  }
+}
+
+async function toggleDeviceAdmin(deviceId, isAdmin) {
+  try {
+    await apiFetch(`/api/admin/devices/${encodeURIComponent(deviceId)}/admin`, {
+      method: "POST",
+      headers: CSRF_HEADERS,
+      body: JSON.stringify({ is_admin: isAdmin })
+    });
+    toast(isAdmin ? "Mobile Admin enabled for device." : "Mobile Admin disabled for device.");
+    await loadState();
+  } catch (err) {
+    toast("Update failed: " + err.message, true);
+  }
+}
+
+async function revokeDevice(deviceId, deviceName) {
+  if (!confirm(`Revoke device "${deviceName}"? It will need to be re-paired.`)) return;
+  try {
+    await apiFetch(`/api/admin/devices/${encodeURIComponent(deviceId)}/revoke`, {
+      method: "POST",
+      headers: CSRF_HEADERS,
+      body: "{}"
+    });
+    toast(`Revoked ${deviceName}.`);
+    await loadState();
+  } catch (err) {
+    toast("Revoke failed: " + err.message, true);
   }
 }
 

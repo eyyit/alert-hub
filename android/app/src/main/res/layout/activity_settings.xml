@@ -428,16 +428,29 @@
                         app:strokeColor="@color/border_slate" />
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnOpenWebConfig"
+                        android:id="@+id/btnHubConfig"
                         style="@style/Widget.Material3.Button"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="@string/btn_open_web_config"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/btn_hub_config"
                         android:textColor="@color/white"
                         app:backgroundTint="@color/action_google_task"
-                        app:icon="@drawable/ic_open_in_new"
+                        app:icon="@drawable/ic_settings"
                         app:iconGravity="textStart" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOpenWebConfig"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="@string/btn_open_web_config"
+                        android:textColor="@color/text_secondary"
+                        app:icon="@drawable/ic_open_in_new"
+                        app:iconGravity="textStart"
+                        app:iconTint="@color/text_secondary"
+                        app:strokeColor="@color/border_slate" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

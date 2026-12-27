@@ -99,6 +99,52 @@ class HubApiClient(
         }
     }
 
+    fun getConfig(): ApiResult<HubConfigResponse> {
+        return executeGet("/api/v1/config", authenticated = true) { body ->
+            parseHubConfigResponse(body)
+        }
+    }
+
+    fun saveConfig(config: RoutingConfig): ApiResult<ConfigSaveResponse> {
+        val payload = serializeRoutingConfig(config)
+        return executePut("/api/v1/config", payload, authenticated = true) { body ->
+            parseConfigSaveResponse(body)
+        }
+    }
+
+    fun testRules(config: RoutingConfig): ApiResult<List<RuleMatchResult>> {
+        val payload = JSONObject().put("routing", serializeRoutingConfig(config))
+        return executePost("/api/v1/config/test", payload, authenticated = true) { body ->
+            parseRuleMatchList(JSONObject(body).optJSONArray("matches"))
+        }
+    }
+
+    fun muteChannel(channelId: String, minutes: Int): ApiResult<MuteChannelResponse> {
+        val encoded = encodePathSegment(channelId)
+        val payload = JSONObject().put("minutes", minutes)
+        return executePost("/api/v1/channels/$encoded/mute", payload, authenticated = true) { body ->
+            val obj = JSONObject(body)
+            MuteChannelResponse(
+                ok = obj.optBoolean("ok", true),
+                channelId = obj.optString("channel_id", channelId),
+                mutedUntil = parseEpochSeconds(obj, "muted_until")
+            )
+        }
+    }
+
+    fun sendTestPush(kind: String): ApiResult<TestPushResponse> {
+        val payload = JSONObject().put("kind", kind)
+        return executePost("/api/v1/test-push", payload, authenticated = true) { body ->
+            val obj = JSONObject(body)
+            TestPushResponse(
+                ok = obj.optBoolean("ok", true),
+                disposition = obj.optString("disposition", ""),
+                channelId = obj.optString("channel_id", ""),
+                tier = obj.optString("tier", "")
+            )
+        }
+    }
+
     private fun <T> executeGet(
         path: String,
         authenticated: Boolean,
@@ -114,6 +160,15 @@ class HubApiClient(
         parser: (String) -> T
     ): ApiResult<T> {
         return executeRequest("POST", path, payload.toString(), authenticated, parser)
+    }
+
+    private fun <T> executePut(
+        path: String,
+        payload: JSONObject,
+        authenticated: Boolean,
+        parser: (String) -> T
+    ): ApiResult<T> {
+        return executeRequest("PUT", path, payload.toString(), authenticated, parser)
     }
 
     private fun <T> executeRequest(
@@ -175,6 +230,16 @@ class HubApiClient(
         if (body.isBlank()) return "HTTP $code"
         return try {
             val obj = JSONObject(body)
+            val errorsArr = obj.optJSONArray("errors")
+            if (errorsArr != null && errorsArr.length() > 0) {
+                val joined = buildList {
+                    for (i in 0 until errorsArr.length()) {
+                        val s = errorsArr.optString(i).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }.joinToString("; ")
+                if (joined.isNotEmpty()) return joined
+            }
             obj.optString("error").ifBlank {
                 obj.optString("detail").ifBlank {
                     obj.optString("message").ifBlank { "HTTP $code" }
@@ -233,11 +298,182 @@ class HubApiClient(
                 ok = obj.optBoolean("ok", true),
                 serverTime = parseEpochSeconds(obj, "server_time"),
                 firebaseConfig = parseFirebaseConfig(fbObj),
+                mobileConfigAllowed = obj.optBoolean("mobile_config_allowed", false),
                 channels = parseChannels(obj.optJSONArray("channels")),
                 active = parseEventList(obj.optJSONArray("active"), defaultState = "active"),
                 snoozed = parseEventList(obj.optJSONArray("snoozed"), defaultState = "snoozed"),
                 ticks = parseEventList(obj.optJSONArray("ticks"), defaultState = "tick")
             )
+        }
+
+        fun parseHubConfigResponse(json: String): HubConfigResponse {
+            val obj = JSONObject(json)
+            val routingObj = obj.optJSONObject("routing") ?: JSONObject()
+            return HubConfigResponse(
+                ok = obj.optBoolean("ok", true),
+                serverTime = parseEpochSeconds(obj, "server_time"),
+                mode = obj.optString("mode", "parallel_shadow"),
+                routing = parseRoutingConfig(routingObj),
+                channels = parseChannels(obj.optJSONArray("channels")),
+                recipients = parseRecipients(obj.optJSONArray("recipients")),
+                fcmConfigured = obj.optBoolean("fcm_configured", false),
+                tasksApiConfigured = obj.optBoolean("tasks_api_configured", false)
+            )
+        }
+
+        fun parseConfigSaveResponse(json: String): ConfigSaveResponse {
+            val obj = JSONObject(json)
+            val routingObj = obj.optJSONObject("routing") ?: JSONObject()
+            return ConfigSaveResponse(
+                ok = obj.optBoolean("ok", true),
+                mode = obj.optString("mode", "parallel_shadow"),
+                routing = parseRoutingConfig(routingObj),
+                diff = obj.optString("diff", "")
+            )
+        }
+
+        fun parseRoutingConfig(obj: JSONObject): RoutingConfig {
+            val channels = linkedMapOf<String, ChannelConfig>()
+            val chObj = obj.optJSONObject("channels")
+            if (chObj != null) {
+                val keys = chObj.keys().asSequence().toList().sorted()
+                for (chId in keys) {
+                    val meta = chObj.optJSONObject(chId) ?: continue
+                    channels[chId] = ChannelConfig(
+                        id = chId,
+                        label = meta.optString("label", chId).ifBlank { chId },
+                        tier = meta.optString("tier", "silent_tick").ifBlank { "silent_tick" },
+                        groupMode = meta.optString("group_mode", "individual").ifBlank { "individual" },
+                        emailEnabled = meta.optBoolean("email_enabled", true)
+                    )
+                }
+            }
+            val rules = mutableListOf<RoutingRule>()
+            val rulesArr = obj.optJSONArray("rules")
+            if (rulesArr != null) {
+                for (i in 0 until rulesArr.length()) {
+                    val r = rulesArr.optJSONObject(i) ?: continue
+                    rules.add(
+                        RoutingRule(
+                            id = r.optString("id", ""),
+                            description = r.optString("description", ""),
+                            enabled = r.optBoolean("enabled", true),
+                            sources = parseStringList(r.optJSONArray("sources")),
+                            pattern = r.optString("pattern", ""),
+                            states = parseStringList(r.optJSONArray("states")),
+                            severities = parseStringList(r.optJSONArray("severities")),
+                            tier = r.optString("tier", "active_warning"),
+                            channel = r.optString("channel", "{source}"),
+                            flapHoldSec = r.optInt("flap_hold_sec", 0),
+                            autoClearPollSec = r.optInt("auto_clear_poll_sec", 0),
+                            recipients = parseStringList(r.optJSONArray("recipients"))
+                        )
+                    )
+                }
+            }
+            return RoutingConfig(
+                mode = obj.optString("mode", "parallel_shadow"),
+                receiptAckTimeoutSec = obj.optInt("receipt_ack_timeout_sec", 45),
+                fallbackEmailEnabled = obj.optBoolean("fallback_email_enabled", true),
+                mobileConfigEnabled = obj.optBoolean("mobile_config_enabled", false),
+                channels = channels,
+                rules = rules
+            )
+        }
+
+        fun serializeRoutingConfig(cfg: RoutingConfig): JSONObject {
+            val chObj = JSONObject()
+            for ((chId, ch) in cfg.channels) {
+                val meta = JSONObject()
+                    .put("label", ch.label)
+                    .put("tier", ch.tier)
+                if (ch.groupMode == "chat") {
+                    meta.put("group_mode", "chat")
+                }
+                if (!ch.emailEnabled) {
+                    meta.put("email_enabled", false)
+                }
+                chObj.put(chId, meta)
+            }
+            val rulesArr = JSONArray()
+            for (r in cfg.rules) {
+                val rObj = JSONObject()
+                    .put("id", r.id)
+                    .put("description", r.description)
+                    .put("enabled", r.enabled)
+                    .put("sources", JSONArray(r.sources))
+                    .put("tier", r.tier)
+                    .put("channel", r.channel)
+                    .put("flap_hold_sec", r.flapHoldSec)
+                    .put("auto_clear_poll_sec", r.autoClearPollSec)
+                    .put("recipients", JSONArray(r.recipients))
+                if (r.pattern.isNotBlank()) {
+                    rObj.put("pattern", r.pattern)
+                }
+                if (r.states.isNotEmpty()) {
+                    rObj.put("states", JSONArray(r.states))
+                }
+                if (r.severities.isNotEmpty()) {
+                    rObj.put("severities", JSONArray(r.severities))
+                }
+                rulesArr.put(rObj)
+            }
+            return JSONObject()
+                .put("mode", cfg.mode)
+                .put("receipt_ack_timeout_sec", cfg.receiptAckTimeoutSec)
+                .put("fallback_email_enabled", cfg.fallbackEmailEnabled)
+                .put("mobile_config_enabled", cfg.mobileConfigEnabled)
+                .put("channels", chObj)
+                .put("rules", rulesArr)
+        }
+
+        fun parseRecipients(array: JSONArray?): List<RecipientSummary> {
+            if (array == null) return emptyList()
+            val out = mutableListOf<RecipientSummary>()
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val key = o.optString("key").trim()
+                if (key.isEmpty()) continue
+                out.add(
+                    RecipientSummary(
+                        key = key,
+                        kind = o.optString("kind", "email"),
+                        label = o.optString("label", key),
+                        targetMasked = o.optString("target_masked", "")
+                    )
+                )
+            }
+            return out
+        }
+
+        fun parseRuleMatchList(array: JSONArray?): List<RuleMatchResult> {
+            if (array == null) return emptyList()
+            val out = mutableListOf<RuleMatchResult>()
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                out.add(
+                    RuleMatchResult(
+                        title = o.optString("title", ""),
+                        source = o.optString("source", ""),
+                        ruleId = o.optString("rule_id", ""),
+                        channelId = o.optString("channel_id", ""),
+                        tier = o.optString("tier", ""),
+                        flapHoldSec = o.optInt("flap_hold_sec", 0),
+                        autoClearPollSec = o.optInt("auto_clear_poll_sec", 0)
+                    )
+                )
+            }
+            return out
+        }
+
+        private fun parseStringList(array: JSONArray?): List<String> {
+            if (array == null) return emptyList()
+            val out = mutableListOf<String>()
+            for (i in 0 until array.length()) {
+                val s = array.optString(i).trim()
+                if (s.isNotEmpty()) out.add(s)
+            }
+            return out
         }
 
         fun parseActionResponse(json: String, fallbackAction: String): ActionResponse {
