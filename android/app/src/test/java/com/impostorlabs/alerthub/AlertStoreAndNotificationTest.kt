@@ -9,6 +9,7 @@ import com.impostorlabs.alerthub.data.AlertEvent
 import com.impostorlabs.alerthub.data.AppPrefs
 import com.impostorlabs.alerthub.data.HubApiClient
 import com.impostorlabs.alerthub.push.NotificationHelper
+import com.impostorlabs.alerthub.push.ServerWatchdogWorker
 import com.impostorlabs.alerthub.util.BatteryTelemetry
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -275,5 +276,50 @@ class AlertStoreAndNotificationTest {
         assertTrue(NotificationHelper.cancelChannelNotification(context, db, "arr"))
         assertEquals(0, shadowOf(nm).allNotifications.size)
         assertTrue(prefs.getChatNotificationLines("arr").isEmpty())
+    }
+
+    @Test
+    fun incomingFcmPushAutoClearsWatchdogUnreachableNotification() {
+        prefs.hubUnreachable = true
+        prefs.healthConsecutiveFailures = 3
+        prefs.lastHealthOk = false
+        NotificationHelper.showWatchdogUnreachableNotification(context, "https://alerthub.example.com")
+        assertNotNull(shadowOf(nm).getNotification(NotificationHelper.WATCHDOG_NOTIF_ID))
+
+        val payload = mapOf(
+            "event_id" to "evt-rec-1",
+            "dedup_key" to "playing:rec",
+            "push_action" to "tick",
+            "channel_id" to "playing",
+            "channel_label" to "Playing",
+            "tier" to "silent_tick",
+            "severity" to "info",
+            "state" to "tick",
+            "title" to "Alex started playing Dune"
+        )
+        val action = NotificationHelper.handleFcmDataPayload(
+            context = context,
+            data = payload,
+            db = db,
+            prefs = prefs,
+            apiClient = apiClient,
+            nowSeconds = 1_766_501_000L,
+            receiptSender = { _, _, _ -> }
+        )
+
+        assertEquals("tick_stored", action)
+        assertFalse(prefs.hubUnreachable)
+        assertEquals(0, prefs.healthConsecutiveFailures)
+        assertTrue(prefs.lastHealthOk)
+        assertNull(shadowOf(nm).getNotification(NotificationHelper.WATCHDOG_NOTIF_ID))
+    }
+
+    @Test
+    fun watchdogRecoveryBackoffSchedulesFastThenFallsBackToPeriodic() {
+        assertNull(ServerWatchdogWorker.recoveryDelayMinutes(1))
+        assertEquals(2L, ServerWatchdogWorker.recoveryDelayMinutes(2))
+        assertEquals(5L, ServerWatchdogWorker.recoveryDelayMinutes(3))
+        assertEquals(10L, ServerWatchdogWorker.recoveryDelayMinutes(4))
+        assertNull(ServerWatchdogWorker.recoveryDelayMinutes(5))
     }
 }

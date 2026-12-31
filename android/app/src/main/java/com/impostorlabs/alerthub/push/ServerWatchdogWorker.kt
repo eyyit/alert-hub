@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -36,6 +38,7 @@ class ServerWatchdogWorker(
                     prefs.fcmConfiguredOnServer = resp.fcmConfigured
                     prefs.tasksApiConfiguredOnServer = resp.tasksApiConfigured
                     NotificationHelper.cancelWatchdogUnreachableNotification(applicationContext)
+                    cancelRecoveryCheck(applicationContext)
                     if (prefs.isPaired()) {
                         performBackgroundSync(applicationContext, prefs, apiClient, now)
                     }
@@ -57,6 +60,10 @@ class ServerWatchdogWorker(
         if (failures >= FAILURE_THRESHOLD) {
             prefs.hubUnreachable = true
             NotificationHelper.showWatchdogUnreachableNotification(context, prefs.serverUrl)
+            val delayMin = recoveryDelayMinutes(failures)
+            if (delayMin != null) {
+                scheduleRecoveryCheck(context, delayMin)
+            }
         }
     }
 
@@ -96,7 +103,17 @@ class ServerWatchdogWorker(
 
     companion object {
         const val UNIQUE_WORK_NAME = "home_alerts_watchdog"
+        const val UNIQUE_RECOVERY_WORK_NAME = "home_alerts_watchdog_recovery"
         const val FAILURE_THRESHOLD = 2
+
+        internal fun recoveryDelayMinutes(consecutiveFailures: Int): Long? {
+            return when (consecutiveFailures) {
+                FAILURE_THRESHOLD -> 2L
+                FAILURE_THRESHOLD + 1 -> 5L
+                FAILURE_THRESHOLD + 2 -> 10L
+                else -> null
+            }
+        }
 
         fun schedulePeriodic(context: Context) {
             val constraints = Constraints.Builder()
@@ -110,6 +127,30 @@ class ServerWatchdogWorker(
                 ExistingPeriodicWorkPolicy.KEEP,
                 request
             )
+        }
+
+        fun scheduleRecoveryCheck(context: Context, delayMinutes: Long) {
+            runCatching {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+                val request = OneTimeWorkRequestBuilder<ServerWatchdogWorker>()
+                    .setConstraints(constraints)
+                    .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                    .build()
+                WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                    UNIQUE_RECOVERY_WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
+            }
+        }
+
+        fun cancelRecoveryCheck(context: Context) {
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .cancelUniqueWork(UNIQUE_RECOVERY_WORK_NAME)
+            }
         }
     }
 }

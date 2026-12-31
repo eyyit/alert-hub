@@ -409,6 +409,14 @@ object NotificationHelper {
             }
     ): String {
         if (data.isEmpty()) return "ignored"
+        if (prefs.hubUnreachable || prefs.healthConsecutiveFailures > 0) {
+            prefs.healthConsecutiveFailures = 0
+            prefs.hubUnreachable = false
+            prefs.lastHealthOk = true
+            prefs.lastHealthCheckAt = nowSeconds
+            cancelWatchdogUnreachableNotification(context)
+            ServerWatchdogWorker.cancelRecoveryCheck(context)
+        }
         val pushAction = data["push_action"].orEmpty().trim().lowercase()
         val incomingState = data["state"].orEmpty().trim().lowercase()
         val groupMode = data["group_mode"].orEmpty().trim().lowercase().ifBlank { "individual" }

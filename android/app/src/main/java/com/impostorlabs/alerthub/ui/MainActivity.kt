@@ -37,6 +37,7 @@ import com.impostorlabs.alerthub.data.SwipeAction
 import com.impostorlabs.alerthub.databinding.ActivityMainBinding
 import com.impostorlabs.alerthub.push.FirebaseInitializer
 import com.impostorlabs.alerthub.push.NotificationHelper
+import com.impostorlabs.alerthub.push.ServerWatchdogWorker
 import com.impostorlabs.alerthub.util.GoogleTaskHelper
 import com.impostorlabs.alerthub.util.SnoozePreset
 import com.impostorlabs.alerthub.util.TimeFormat
@@ -310,6 +311,7 @@ class MainActivity : AppCompatActivity(),
                 prefs.fcmConfiguredOnServer = healthResult.data.fcmConfigured
                 prefs.tasksApiConfiguredOnServer = healthResult.data.tasksApiConfigured
                 NotificationHelper.cancelWatchdogUnreachableNotification(this@MainActivity)
+                ServerWatchdogWorker.cancelRecoveryCheck(this@MainActivity)
             } else {
                 prefs.lastHealthOk = false
                 prefs.lastHealthCheckAt = now
