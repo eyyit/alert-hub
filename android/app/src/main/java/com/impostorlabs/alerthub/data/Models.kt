@@ -202,7 +202,8 @@ sealed class FeedItem {
         val title: String,
         val count: Int,
         val collapsible: Boolean = false,
-        val expanded: Boolean = true
+        val expanded: Boolean = true,
+        val actionLabel: String? = null
     ) : FeedItem()
 
     data class EventRow(

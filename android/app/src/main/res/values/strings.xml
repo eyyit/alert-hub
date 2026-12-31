@@ -15,8 +15,14 @@
     <string name="section_active">ACTIVE (%1$d)</string>
     <string name="section_snoozed">SNOOZED (%1$d)</string>
     <string name="section_ticks">SILENT TICKS &amp; AUTO-RESOLVED</string>
+    <string name="section_ticks_filtered">SILENT TICKS &amp; AUTO-RESOLVED (%1$d)</string>
+    <string name="section_filtered_empty">FILTER RESULTS (0)</string>
     <string name="chip_all">All (%1$d)</string>
+    <string name="filter_alerts_hint">Filter alerts (user, host, title)…</string>
+    <string name="cd_clear_filter">Clear filter</string>
+    <string name="action_clear">Clear</string>
     <string name="empty_active">All clear. No active alerts.</string>
+    <string name="empty_filtered">No alerts matching \"%1$s\".</string>
     <string name="empty_unpaired">Pair with your Alert Hub server to start receiving alerts.</string>
 
     <!-- Inline / sheet actions -->

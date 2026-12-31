@@ -289,33 +289,59 @@ class AlertDatabaseHelper(context: Context) :
     }
 
     @Synchronized
-    fun getActiveEvents(channelFilter: String? = null): List<AlertEvent> {
-        return queryEventsByStates(listOf("active"), channelFilter, limit = 200)
+    fun getActiveEvents(channelFilter: String? = null, textQuery: String? = null): List<AlertEvent> {
+        return queryEventsByStates(listOf("active"), channelFilter, limit = 200, textQuery = textQuery)
     }
 
     @Synchronized
-    fun getSnoozedEvents(channelFilter: String? = null): List<AlertEvent> {
-        return queryEventsByStates(listOf("snoozed"), channelFilter, limit = 200)
+    fun getSnoozedEvents(channelFilter: String? = null, textQuery: String? = null): List<AlertEvent> {
+        return queryEventsByStates(listOf("snoozed"), channelFilter, limit = 200, textQuery = textQuery)
     }
 
     @Synchronized
-    fun getTickAndResolvedEvents(channelFilter: String? = null, limit: Int = 100): List<AlertEvent> {
-        return queryEventsByStates(listOf("tick", "resolved", "acked"), channelFilter, limit = limit)
+    fun getTickAndResolvedEvents(
+        channelFilter: String? = null,
+        limit: Int = 100,
+        textQuery: String? = null
+    ): List<AlertEvent> {
+        return queryEventsByStates(
+            listOf("tick", "resolved", "acked"),
+            channelFilter,
+            limit = limit,
+            textQuery = textQuery
+        )
     }
 
     private fun queryEventsByStates(
         states: List<String>,
         channelFilter: String?,
-        limit: Int
+        limit: Int,
+        textQuery: String? = null
     ): List<AlertEvent> {
         val placeholders = states.joinToString(",") { "?" }
         val args = mutableListOf<String>()
         args.addAll(states)
+        val tokens = parseFilterTokens(textQuery)
         val sql = buildString {
             append("SELECT * FROM events WHERE state IN ($placeholders)")
             if (!channelFilter.isNullOrBlank()) {
                 append(" AND channel_id = ?")
                 args.add(channelFilter)
+            }
+            for (token in tokens) {
+                val pattern = "%${escapeLike(token)}%"
+                append(
+                    " AND (" +
+                        "LOWER(title) LIKE ? ESCAPE '\\' OR " +
+                        "LOWER(subtitle) LIKE ? ESCAPE '\\' OR " +
+                        "LOWER(host) LIKE ? ESCAPE '\\' OR " +
+                        "LOWER(output) LIKE ? ESCAPE '\\' OR " +
+                        "LOWER(plain_body) LIKE ? ESCAPE '\\' OR " +
+                        "LOWER(channel_label) LIKE ? ESCAPE '\\' OR " +
+                        "LOWER(details_json) LIKE ? ESCAPE '\\'" +
+                        ")"
+                )
+                repeat(7) { args.add(pattern) }
             }
             append(" ORDER BY occurred_at DESC, updated_at DESC LIMIT $limit")
         }
@@ -453,5 +479,20 @@ class AlertDatabaseHelper(context: Context) :
         const val DB_VERSION = 1
         private const val META_NEXT_NOTIF_ID = "next_notif_id"
         private const val FIRST_EVENT_NOTIF_ID = 1000
+
+        internal fun parseFilterTokens(query: String?): List<String> {
+            if (query.isNullOrBlank()) return emptyList()
+            return query.trim()
+                .lowercase()
+                .split(Regex("\\s+"))
+                .filter { it.isNotEmpty() }
+        }
+
+        internal fun escapeLike(token: String): String {
+            return token
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+        }
     }
 }

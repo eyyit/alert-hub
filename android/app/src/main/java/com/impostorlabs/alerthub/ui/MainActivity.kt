@@ -1,12 +1,15 @@
 package com.impostorlabs.alerthub.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -52,6 +56,7 @@ class MainActivity : AppCompatActivity(),
     private lateinit var adapter: FeedAdapter
 
     private var selectedChannelId: String? = null
+    private var filterQuery: String = ""
     private var isRebuildingChips = false
     private val hiddenForPendingTask = mutableSetOf<String>()
 
@@ -73,6 +78,15 @@ class MainActivity : AppCompatActivity(),
 
         setupRecycler()
         setupListeners()
+        if (savedInstanceState != null) {
+            selectedChannelId = savedInstanceState.getString(STATE_SELECTED_CHANNEL)
+            filterQuery = savedInstanceState.getString(STATE_FILTER_QUERY).orEmpty()
+            if (filterQuery.isNotEmpty()) {
+                binding.etFilterQuery.setText(filterQuery)
+                binding.etFilterQuery.setSelection(filterQuery.length)
+            }
+        }
+        updateFilterBarVisualState()
         renderAll()
         handleIncomingIntent(intent)
 
@@ -80,6 +94,12 @@ class MainActivity : AppCompatActivity(),
             maybeRequestNotifPermission()
             refreshFromHub(showSpinner = false)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_SELECTED_CHANNEL, selectedChannelId)
+        outState.putString(STATE_FILTER_QUERY, filterQuery)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -119,7 +139,8 @@ class MainActivity : AppCompatActivity(),
                     prefs.snoozedSectionExpanded = !prefs.snoozedSectionExpanded
                     renderFeed()
                 }
-            }
+            },
+            onSectionActionClick = { clearFilter() }
         )
         binding.recyclerFeed.layoutManager = LinearLayoutManager(this)
         binding.recyclerFeed.adapter = adapter
@@ -172,6 +193,60 @@ class MainActivity : AppCompatActivity(),
             }
             renderFeed()
         }
+        binding.etFilterQuery.doAfterTextChanged { editable ->
+            val next = editable?.toString().orEmpty()
+            if (next != filterQuery) {
+                filterQuery = next
+                updateFilterBarVisualState()
+                renderFeed()
+            }
+        }
+        binding.etFilterQuery.setOnFocusChangeListener { _, _ ->
+            updateFilterBarVisualState()
+        }
+        binding.etFilterQuery.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                v.clearFocus()
+                hideKeyboard(v)
+                true
+            } else {
+                false
+            }
+        }
+        binding.btnClearFilter.setOnClickListener {
+            clearFilter()
+        }
+    }
+
+    private fun clearFilter() {
+        filterQuery = ""
+        if (binding.etFilterQuery.text?.isNotEmpty() == true) {
+            binding.etFilterQuery.setText("")
+        }
+        binding.etFilterQuery.clearFocus()
+        hideKeyboard(binding.etFilterQuery)
+        updateFilterBarVisualState()
+        renderFeed()
+    }
+
+    private fun updateFilterBarVisualState() {
+        val hasQuery = filterQuery.isNotBlank()
+        val isActive = hasQuery || binding.etFilterQuery.hasFocus()
+        binding.btnClearFilter.visibility = if (filterQuery.isNotEmpty()) View.VISIBLE else View.GONE
+        binding.filterBarContainer.setBackgroundResource(
+            if (isActive) R.drawable.bg_filter_bar_active else R.drawable.bg_filter_bar
+        )
+        binding.ivFilterIcon.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(
+                this,
+                if (isActive) R.color.chip_stroke_selected else R.color.text_muted
+            )
+        )
+    }
+
+    private fun hideKeyboard(view: View) {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -435,12 +510,91 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun renderFeed() {
-        val active = db.getActiveEvents(selectedChannelId)
+        val activeQuery = filterQuery.trim()
+        val isFiltering = activeQuery.isNotEmpty()
+        val queryParam = activeQuery.ifEmpty { null }
+        val active = db.getActiveEvents(selectedChannelId, textQuery = queryParam)
             .filter { it.dedupKey !in hiddenForPendingTask }
-        val snoozed = db.getSnoozedEvents(selectedChannelId)
-        val ticks = db.getTickAndResolvedEvents(selectedChannelId, limit = 100)
+        val snoozed = db.getSnoozedEvents(selectedChannelId, textQuery = queryParam)
+        val ticks = db.getTickAndResolvedEvents(
+            channelFilter = selectedChannelId,
+            limit = if (isFiltering) 200 else 100,
+            textQuery = queryParam
+        )
 
         val items = mutableListOf<FeedItem>()
+        if (isFiltering) {
+            if (active.isEmpty() && snoozed.isEmpty() && ticks.isEmpty()) {
+                items.add(
+                    FeedItem.SectionHeader(
+                        id = SECTION_FILTERED,
+                        title = getString(R.string.section_filtered_empty),
+                        count = 0,
+                        actionLabel = getString(R.string.action_clear)
+                    )
+                )
+                items.add(
+                    FeedItem.EmptyRow(
+                        id = "empty_filtered",
+                        message = getString(R.string.empty_filtered, activeQuery)
+                    )
+                )
+            } else {
+                var clearShown = false
+                fun nextClearLabel(): String? {
+                    return if (!clearShown) {
+                        clearShown = true
+                        getString(R.string.action_clear)
+                    } else {
+                        null
+                    }
+                }
+                if (active.isNotEmpty()) {
+                    items.add(
+                        FeedItem.SectionHeader(
+                            id = SECTION_ACTIVE,
+                            title = getString(R.string.section_active, active.size),
+                            count = active.size,
+                            actionLabel = nextClearLabel()
+                        )
+                    )
+                    for (ev in active) {
+                        items.add(FeedItem.EventRow(ev, section = "active"))
+                    }
+                }
+                if (snoozed.isNotEmpty()) {
+                    items.add(
+                        FeedItem.SectionHeader(
+                            id = SECTION_SNOOZED,
+                            title = getString(R.string.section_snoozed, snoozed.size),
+                            count = snoozed.size,
+                            collapsible = false,
+                            expanded = true,
+                            actionLabel = nextClearLabel()
+                        )
+                    )
+                    for (ev in snoozed) {
+                        items.add(FeedItem.EventRow(ev, section = "snoozed"))
+                    }
+                }
+                if (ticks.isNotEmpty()) {
+                    items.add(
+                        FeedItem.SectionHeader(
+                            id = SECTION_TICKS,
+                            title = getString(R.string.section_ticks_filtered, ticks.size),
+                            count = ticks.size,
+                            actionLabel = nextClearLabel()
+                        )
+                    )
+                    for (ev in ticks) {
+                        items.add(FeedItem.EventRow(ev, section = "tick"))
+                    }
+                }
+            }
+            adapter.submitList(items)
+            return
+        }
+
         items.add(
             FeedItem.SectionHeader(
                 id = SECTION_ACTIVE,
@@ -741,7 +895,10 @@ class MainActivity : AppCompatActivity(),
         private const val SECTION_ACTIVE = "active"
         private const val SECTION_SNOOZED = "snoozed"
         private const val SECTION_TICKS = "ticks"
+        private const val SECTION_FILTERED = "filtered"
         private const val CHIP_ALL_TAG = "__all__"
+        private const val STATE_SELECTED_CHANNEL = "state_selected_channel"
+        private const val STATE_FILTER_QUERY = "state_filter_query"
         private const val UNDO_DURATION_MS = 4000
     }
 }

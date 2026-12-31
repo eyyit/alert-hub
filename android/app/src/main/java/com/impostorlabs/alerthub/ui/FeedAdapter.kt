@@ -20,7 +20,8 @@ class FeedAdapter(
     private val onSnoozeClick: (AlertEvent, View) -> Unit,
     private val onTaskClick: (AlertEvent) -> Unit,
     private val onAckClick: (AlertEvent) -> Unit,
-    private val onSectionToggle: (sectionId: String) -> Unit
+    private val onSectionToggle: (sectionId: String) -> Unit,
+    private val onSectionActionClick: (sectionId: String) -> Unit = {}
 ) : ListAdapter<FeedItem, RecyclerView.ViewHolder>(DIFF_CALLBACK) {
 
     override fun getItemViewType(position: Int): Int {
@@ -97,6 +98,14 @@ class FeedAdapter(
                 binding.ivSectionChevron.visibility = View.GONE
                 binding.sectionPillContainer.isClickable = false
                 binding.sectionPillContainer.setOnClickListener(null)
+            }
+            if (!item.actionLabel.isNullOrBlank()) {
+                binding.tvSectionAction.text = item.actionLabel
+                binding.tvSectionAction.visibility = View.VISIBLE
+                binding.tvSectionAction.setOnClickListener { onSectionActionClick(item.id) }
+            } else {
+                binding.tvSectionAction.visibility = View.GONE
+                binding.tvSectionAction.setOnClickListener(null)
             }
         }
     }
